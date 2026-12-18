@@ -1,0 +1,97 @@
+name: Build avdanyu images
+
+on:
+  push:
+    branches:
+      - feat/avdanyu-display
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: avdanyu-images-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Test local catalogue
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s avdanyu_catalogue -p 'test_*.py' -v
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # Build both images successfully before publishing either moving tag.
+      - name: Build Miyabi image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: local/miyabi-avdanyu:build
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          build-args: |
+            VERSION=dev
+            REVISION=${{ github.sha }}
+          cache-from: type=gha,scope=avdanyu-miyabi-amd64
+          cache-to: type=gha,scope=avdanyu-miyabi-amd64,mode=max
+
+      - name: Build catalogue image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./avdanyu_catalogue
+          platforms: linux/amd64
+          load: true
+          tags: local/miyabi-avdanyu-catalogue:build
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=avdanyu-catalogue-amd64
+          cache-to: type=gha,scope=avdanyu-catalogue-amd64,mode=max
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish matching image versions
+        shell: bash
+        env:
+          IMAGE_OWNER: ${{ github.repository_owner }}
+          IMAGE_SHA: ${{ github.sha }}
+          IMAGE_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          owner="$(printf '%s' "$IMAGE_OWNER" | tr '[:upper:]' '[:lower:]')"
+          app="ghcr.io/${owner}/miyabi-avdanyu"
+          catalogue="ghcr.io/${owner}/miyabi-avdanyu-catalogue"
+
+          docker tag local/miyabi-avdanyu:build "${app}:sha-${IMAGE_SHA}"
+          docker tag local/miyabi-avdanyu-catalogue:build "${catalogue}:sha-${IMAGE_SHA}"
+          docker push "${app}:sha-${IMAGE_SHA}"
+          docker push "${catalogue}:sha-${IMAGE_SHA}"
+
+          if [[ "$IMAGE_REF" == "refs/heads/feat/avdanyu-display" ]]; then
+            tag=avdanyu-display
+          elif [[ "$IMAGE_REF" == "refs/heads/master" ]]; then
+            tag=latest
+          else
+            exit 0
+          fi
+          docker tag local/miyabi-avdanyu:build "${app}:${tag}"
+          docker tag local/miyabi-avdanyu-catalogue:build "${catalogue}:${tag}"
+          docker push "${app}:${tag}"
+          docker push "${catalogue}:${tag}"

@@ -33,7 +33,11 @@ python3 avdanyu_catalogue/export_snapshot.py /原始/avdanyu-data /一个尚不�
 
 ## 群晖 Docker 部署
 
-先将完整的 `miyabi-avdanyu` 项目目录复制到 NAS，再在 NAS 的 Container Manager 或有 Docker Compose 的终端中，使用该目录的 `compose.avdanyu.yml`。构建需要访问 Docker 镜像与项目依赖源。
+使用 `compose.ghcr.yml` 可直接拉取预先构建的镜像，不需要复制项目源码或在 NAS 上编译。将该文件放在 NAS 的项目目录，或在群晖 Container Manager 中使用其内容创建项目。
+
+镜像由 GitHub Actions 在 `feat/avdanyu-display` 分支更新时构建，标签为 `avdanyu-display`；合并至 `master` 后，`master` 的构建使用 `latest` 标签。两份镜像还会使用相同的 `sha-完整提交号` 标签，便于选择同一源码版本。相同提交重新构建时，该标签的镜像可能变化；如需严格固定，需将 Compose 中两项 `image` 分别改为对应镜像的 `@sha256:摘要` 格式，不能通过共用的 `MIYABI_IMAGE_TAG` 设置。当前仅构建群晖 N100 使用的 `linux/amd64` 架构。请等待 GitHub Actions 全部成功后再更新镜像。
+
+GitHub 首次创建的镜像包默认为私有，若保持私有，需要先在 NAS 登录 GHCR；如选择公开包，公开后不能再改回私有。公开镜像只包含项目代码，不包含本地数据库或 `.env`。
 
 在本目录创建 `.env`，填写实际路径和自行设置的密码，例如：
 
@@ -49,13 +53,17 @@ MIYABI_PORT=8080
 
 不要分享 `.env` 或其中的密码。若数据服务提示权限不足，请检查挂载目录及文件的读取权限，并按需填写该用户的 UID、GID。
 
-在本目录执行：
+在项目目录执行：
 
 ```bash
-docker compose -f compose.avdanyu.yml up --build -d
+docker compose -f compose.ghcr.yml pull && docker compose -f compose.ghcr.yml up -d
 ```
 
+后续更新也执行这条命令；前一步成功后才会启动容器，仓库有新提交不会自动更新已运行的容器。默认拉取 `avdanyu-display` 标签；如需选择特定源码版本或使用 `master` 镜像，可在 `.env` 里分别设置 `MIYABI_IMAGE_TAG=sha-完整提交号` 或 `MIYABI_IMAGE_TAG=latest`。
+
 打开 `http://NAS地址:8080`，登录后进入“探索”。Miyabi 的配置与图片缓存保存在 Docker 的 `miyabi-data` 卷中；两个 SQLite 文件与翻译文件仍保存在 NAS 的挂载目录。数据服务不单独暴露端口。
+
+如需自行构建而不使用 GHCR，仍可复制项目源码到 NAS，使用原有的 `compose.avdanyu.yml` 并执行 `docker compose -f compose.avdanyu.yml up --build -d`。
 
 远程使用时，应通过 VPN 或配置 HTTPS 的反向代理访问，并保留 Miyabi 访问密码。不要把数据服务单独暴露到外网。
 
