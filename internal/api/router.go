@@ -216,6 +216,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	protected.GET("/discover/movies/:id", discoverMovieHandler(deps.Catalogue))
 	protected.GET("/discover/movies/:id/magnets", discoverMagnetsHandler(deps.Catalogue))
 	protected.POST("/discover/movies/:id/offline", offlineAddHandler(deps.Offline))
+	protected.GET("/avdanyu/*path", avdanyuCatalogueHandler(deps.ImageSigner))
 	protected.GET("/image", imageHandler(deps.Catalogue, deps.Images, deps.ImageSigner))
 
 	panAPI := protected.Group("/pan")

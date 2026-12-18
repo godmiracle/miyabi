@@ -1,26 +1,16 @@
 import { createFileRoute } from '@tanstack/react-router'
 
-import { discoverMoviesOptions } from '@/api/discover'
+import { Button } from '@/components/ui/button'
+import { LocalDiscoverPage } from '@/features/discover/local-page'
 import { DiscoverPage } from '@/features/discover/page'
-import {
-  validateDiscoverSearch,
-  viewBrowseParams,
-  type DiscoverView
-} from '@/features/discover/search'
+import { validateDiscoverSearch, type DiscoverSearch } from '@/features/discover/search'
 
 export const Route = createFileRoute('/discover')({
-  validateSearch: validateDiscoverSearch,
-  loaderDeps: ({ search }) => {
-    const view: DiscoverView = search.view ?? 'released'
-    return { view, page: search[`${view}Page`] ?? 1 }
-  },
-  loader: ({ context, deps }) => {
-    // Category browsing depends on taxonomy filters, so only prefetch the
-    // fixed latest/upcoming views.
-    if (deps.view === 'category') return
-    void context.queryClient
-      .prefetchQuery(discoverMoviesOptions(viewBrowseParams(deps.view, deps.page)))
-      .catch(() => undefined)
+  validateSearch: (search: Record<string, unknown>): DiscoverSearch & { source?: 'local' | 'javdb' } => {
+    const legacyKeys = ['view', 'releasedPage', 'upcomingPage', 'categoryPage', 'zone', 'categoryID', 'tagID', 'main']
+    const legacyJavdb = legacyKeys.some(key => search[key] !== undefined)
+    const source = search.source === 'local' ? 'local' : search.source === 'javdb' || legacyJavdb ? 'javdb' : undefined
+    return { ...validateDiscoverSearch(search), source }
   },
   component: DiscoverRoute
 })
@@ -28,11 +18,19 @@ export const Route = createFileRoute('/discover')({
 function DiscoverRoute() {
   const search = Route.useSearch()
   const navigate = Route.useNavigate()
+  if (search.source !== 'javdb') {
+    return <LocalDiscoverPage onSwitchSource={() => void navigate({ search: { ...search, source: 'javdb' } })} />
+  }
   return (
     <DiscoverPage
       search={search}
+      sourceControl={
+        <Button variant="outline" onClick={() => void navigate({ search: { ...search, source: 'local' } })}>
+          切换到本地作品
+        </Button>
+      }
       onSearchChange={(next, options) =>
-        void navigate({ search: next, resetScroll: false, replace: options?.replace })
+        void navigate({ search: { ...next, source: 'javdb' }, resetScroll: false, replace: options?.replace })
       }
     />
   )

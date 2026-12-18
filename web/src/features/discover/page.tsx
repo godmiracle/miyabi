@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react'
+
 import { AppPage } from '@/components/app-page'
 import { MovieGridSkeleton } from '@/components/movie/movie-grid-skeleton'
 import { PageHeader } from '@/components/page-header'
@@ -17,10 +19,12 @@ import {
 
 export function DiscoverPage({
   search,
-  onSearchChange
+  onSearchChange,
+  sourceControl
 }: {
   search: DiscoverSearch
   onSearchChange: (next: DiscoverSearch, options?: { replace?: boolean }) => void
+  sourceControl?: ReactNode
 }) {
   const javdb = useJavDBStatus()
   const categoryAvailable = javdb.data?.authenticated === true
@@ -44,7 +48,9 @@ export function DiscoverPage({
         description={
           categoryAvailable ? '浏览最新发行、即将发行和分类内容' : '浏览最新发行和即将发行内容'
         }
-      />
+      >
+        {sourceControl}
+      </PageHeader>
       <div className="flex min-w-0 flex-1 flex-col gap-6">
         <Tabs value={view} onValueChange={value => setView(value as DiscoverView)}>
           <TabsList>
