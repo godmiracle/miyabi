@@ -19,33 +19,32 @@ This fork adds an avdanyu-based local catalogue for browsing a poster wall from 
 
 ## Quick Start
 
-The published images target `linux/amd64` (including Intel N100 NAS devices). Prepare a NAS directory containing `avdanyu.db`, `avdanyu-index.db`, and optionally `translations.json`. These databases must be from the same snapshot; stop the data updater before exporting them. See the [local catalogue guide](README_AVDANYU.md) for a safe export.
+The published images target `linux/amd64`, including the Intel N100 UGREEN DXP4800. Prepare a NAS directory containing `avdanyu.db`, `avdanyu-index.db`, and optionally `translations.json`. These databases must be from the same snapshot; stop the data updater before exporting them. See the [local catalogue guide](README_AVDANYU.md) for a safe export. The images do not contain your database.
 
-Create a `docker-compose.yml` file:
+On UGOS Pro, open **Docker → Project → Create** and paste the following Compose configuration:
 
 ```yaml
 services:
   miyabi:
-    image: "ghcr.io/godmiracle/miyabi-avdanyu:${MIYABI_IMAGE_TAG:-latest}"
+    image: ghcr.io/godmiracle/miyabi-avdanyu:latest
     restart: unless-stopped
     ports:
-      - "${MIYABI_PORT:-8080}:8080"
+      - "18080:8080"
     environment:
-      MIYABI_ACCESS_PASSWORD: "${MIYABI_ACCESS_PASSWORD:?请在 .env 中设置访问密码}"
+      MIYABI_ACCESS_PASSWORD: "REPLACE_WITH_A_STRONG_PASSWORD"
       MIYABI_AVDANYU_URL: http://avdanyu:8090
-      MIYABI_AVDANYU_COVER_HOSTS: "${MIYABI_AVDANYU_COVER_HOSTS:-}"
     volumes:
       - miyabi-data:/app/data
     depends_on:
       - avdanyu
 
   avdanyu:
-    image: "ghcr.io/godmiracle/miyabi-avdanyu-catalogue:${MIYABI_IMAGE_TAG:-latest}"
+    image: ghcr.io/godmiracle/miyabi-avdanyu-catalogue:latest
     restart: unless-stopped
-    user: "${AVDANYU_UID:-65534}:${AVDANYU_GID:-65534}"
+    user: "65534:65534"
     volumes:
       - type: bind
-        source: "${AVDANYU_DATA_DIR:?请在 .env 中设置数据目录的绝对路径}"
+        source: "/volume1/docker/miyabi/avdanyu-data"
         target: /data
         read_only: true
 
@@ -53,30 +52,11 @@ volumes:
   miyabi-data:
 ```
 
-Create an `.env` file in the same directory. Replace both values with your actual data directory and a strong, unique password:
+Replace `REPLACE_WITH_A_STRONG_PASSWORD` with a strong, unique password and change `source` to the actual existing NAS data directory. Do not share the configured password; escape `$` as `$$` in Compose. Change the left side of `18080:8080` if the NAS port is in use. If access is denied, ensure UID:GID `65534:65534` can read the directory, or set it to an authorized UID:GID.
 
-```dotenv
-AVDANYU_DATA_DIR=/volume1/docker/miyabi/avdanyu-data
-MIYABI_ACCESS_PASSWORD=replace-with-a-strong-unique-password
-```
+Deploy the project and confirm both containers are running. Open `http://<NAS-IP>:18080`, sign in, and select **Explore**. The catalogue directory is read-only; Miyabi settings and image cache persist in the `miyabi-data` volume. The data service is not exposed separately. UGOS interfaces vary by version; see the [UGREEN Compose guide](https://support.ugnas.com/knowledgecenter/detail/article/en-US/411).
 
-Do not upload or share `.env`. The catalogue container must have read permission for the NAS directory; set `AVDANYU_UID` and `AVDANYU_GID` in `.env` if needed.
-
-Pull the images and start the services:
-
-```bash
-docker compose pull && docker compose up -d
-```
-
-Open `http://<NAS-IP>:8080`, sign in, and select **Explore**. The catalogue directory is read-only; Miyabi settings and image cache persist in the `miyabi-data` volume. The data service is not exposed separately.
-
-To update after a successful GitHub Actions build, run:
-
-```bash
-docker compose pull && docker compose up -d
-```
-
-The repository does not contain your catalogue data, and existing containers do not update automatically. For an external connection, use a VPN or HTTPS reverse proxy and keep the access password enabled.
+After a successful GitHub Actions build, pull both images and redeploy the project to update. Existing containers do not update automatically, and automatic catalogue updates are not implemented yet. For command-line deployment with `.env`, see the [detailed guide](README_AVDANYU.md). For an external connection, use a VPN or HTTPS reverse proxy and keep the access password enabled.
 
 ## Configuration
 

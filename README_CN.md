@@ -19,33 +19,38 @@ Miyabi 支持直接对接 115、光鸭、PikPak 和本地影片进行刮削、�
 
 ## 快速开始
 
-当前发布的镜像适用于 `linux/amd64`，包括 Intel N100 群晖。先在 NAS 准备数据目录，放入同一份快照的 `avdanyu.db`、`avdanyu-index.db`，以及可选的 `translations.json`。导出前请停止原数据更新；安全导出方法见[本地作品部署说明](README_AVDANYU.md)。
+当前发布的镜像适用于 `linux/amd64`，包括 Intel N100 的绿联 DXP4800。以下示例使用 UGOS Pro 的 Docker 项目界面；其他 NAS 也可参考 Compose 配置。
 
-创建 `docker-compose.yml` 文件：
+### 1. 准备作品数据
+
+在 NAS 上准备一个数据目录，放入同一份快照的 `avdanyu.db`、`avdanyu-index.db`，以及可选的 `translations.json`。导出前请停止原数据更新；安全导出方法见[本地作品部署说明](README_AVDANYU.md)。数据库不包含在镜像或仓库中。
+
+### 2. 创建 Docker 项目
+
+在绿联应用中心打开 **Docker → 项目 → 创建**，填写项目名称，然后将下面配置粘贴到 Compose 编辑框：
 
 ```yaml
 services:
   miyabi:
-    image: "ghcr.io/godmiracle/miyabi-avdanyu:${MIYABI_IMAGE_TAG:-latest}"
+    image: ghcr.io/godmiracle/miyabi-avdanyu:latest
     restart: unless-stopped
     ports:
-      - "${MIYABI_PORT:-8080}:8080"
+      - "18080:8080"
     environment:
-      MIYABI_ACCESS_PASSWORD: "${MIYABI_ACCESS_PASSWORD:?请在 .env 中设置访问密码}"
+      MIYABI_ACCESS_PASSWORD: "REPLACE_WITH_A_STRONG_PASSWORD"
       MIYABI_AVDANYU_URL: http://avdanyu:8090
-      MIYABI_AVDANYU_COVER_HOSTS: "${MIYABI_AVDANYU_COVER_HOSTS:-}"
     volumes:
       - miyabi-data:/app/data
     depends_on:
       - avdanyu
 
   avdanyu:
-    image: "ghcr.io/godmiracle/miyabi-avdanyu-catalogue:${MIYABI_IMAGE_TAG:-latest}"
+    image: ghcr.io/godmiracle/miyabi-avdanyu-catalogue:latest
     restart: unless-stopped
-    user: "${AVDANYU_UID:-65534}:${AVDANYU_GID:-65534}"
+    user: "65534:65534"
     volumes:
       - type: bind
-        source: "${AVDANYU_DATA_DIR:?请在 .env 中设置数据目录的绝对路径}"
+        source: "/volume1/docker/miyabi/avdanyu-data"
         target: /data
         read_only: true
 
@@ -53,30 +58,17 @@ volumes:
   miyabi-data:
 ```
 
-在同一目录创建 `.env`，将数据目录改为你的实际路径，**将密码替换为自己设置的强密码**：
+部署前请修改：
 
-```dotenv
-AVDANYU_DATA_DIR=/volume1/docker/miyabi/avdanyu-data
-MIYABI_ACCESS_PASSWORD=请替换成自己的强密码
-```
+- 将 `REPLACE_WITH_A_STRONG_PASSWORD` 换成自己的强密码；不要分享包含真实密码的配置或截图。密码中的 `$` 需在 Compose 中写成 `$$`。
+- 将 `source` 的示例路径换成绿联文件管理器中**实际存在的数据目录路径**，不要直接照搬 `/volume1`。
+- `18080` 是 NAS 访问端口；如已被占用，可修改左侧端口。数据服务默认以 `65534:65534` 读取目录；若出现权限错误，请改为有读取权限的 UID:GID 或调整目录权限。
 
-不要分享或上传 `.env`。数据服务需要有权读取 NAS 数据目录；如果权限不足，可在 `.env` 中设置有读取权限的 `AVDANYU_UID` 和 `AVDANYU_GID`。
+点击「立即部署」，等待两份镜像下载完成，并在 Docker 的「容器」页面确认 `miyabi` 和 `avdanyu` 均在运行。浏览器访问 `http://<NAS-IP>:18080`，输入设置的密码后进入「探索」。作品数据只读挂载；Miyabi 配置与图片缓存保存在 `miyabi-data` 数据卷中，数据服务不会单独暴露端口。界面名称可能随 UGOS Pro 版本不同，详见[绿联官方指南](https://support.ugnas.com/knowledgecenter/detail/article/zh-CN/411)。
 
-拉取镜像并启动：
+### 3. 更新与数据说明
 
-```bash
-docker compose pull && docker compose up -d
-```
-
-启动后访问 `http://<NAS-IP>:8080`，登录后进入「探索」。作品数据目录只读挂载；Miyabi 的配置与图片缓存保存在 `miyabi-data` 数据卷中，数据服务不会单独暴露端口。
-
-后续 GitHub Actions 构建成功后，可执行相同命令更新：
-
-```bash
-docker compose pull && docker compose up -d
-```
-
-仓库不包含你的作品数据库；仓库代码更新后，已运行的容器也不会自动更新。异地访问建议使用 VPN 或 HTTPS 反向代理，并保留访问密码。
+GitHub Actions 构建成功后，在绿联 Docker 中拉取两份最新镜像并重新部署项目；已运行的容器不会随着仓库更新而自动更新。作品数据自动更新及本数据源的播放对接尚未实现。使用命令行和 `.env` 部署的方式见[详细说明](README_AVDANYU.md)。异地访问建议使用 VPN 或 HTTPS 反向代理，并保留访问密码。
 
 ## 启动配置
 

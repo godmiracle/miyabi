@@ -31,11 +31,13 @@ python3 avdanyu_catalogue/export_snapshot.py /原始/avdanyu-data /一个尚不�
 
 当前项目的数据位于上一级 `avdanyu-data/`；请复制数据，不要把已有数据库或影片移入容器内部。此阶段不需要挂载 STRM 或预告片目录。
 
-## 群晖 Docker 部署
+## 绿联 NAS Docker 部署
 
-使用 `compose.ghcr.yml` 可直接拉取预先构建的镜像，不需要复制项目源码或在 NAS 上编译。将该文件放在 NAS 的项目目录，或在群晖 Container Manager 中使用其内容创建项目。
+使用预先构建的镜像不需要复制项目源码或在 NAS 上编译。绿联 DXP4800 的 UGOS Pro 用户可在 Docker 的「项目 → 创建」中部署；可直接粘贴的示例、路径和密码配置见[中文快速开始](README_CN.md#快速开始)。
 
-镜像由 GitHub Actions 在 `feat/avdanyu-display` 分支更新时构建，标签为 `avdanyu-display`；合并至 `master` 后，`master` 的构建使用 `latest` 标签。两份镜像还会使用相同的 `sha-完整提交号` 标签，便于选择同一源码版本。相同提交重新构建时，该标签的镜像可能变化；如需严格固定，需将 Compose 中两项 `image` 分别改为对应镜像的 `@sha256:摘要` 格式，不能通过共用的 `MIYABI_IMAGE_TAG` 设置。当前仅构建群晖 N100 使用的 `linux/amd64` 架构。请等待 GitHub Actions 全部成功后再更新镜像。
+下方是命令行方式：将 `compose.ghcr.yml` 放在 NAS 的项目目录，并在同目录创建 `.env`。GUI 的示例直接填写路径与密码，不依赖 `.env`。
+
+镜像由 GitHub Actions 在 `feat/avdanyu-display` 分支更新时构建，标签为 `avdanyu-display`；`master` 的构建使用 `latest` 标签。两份镜像还会使用相同的 `sha-完整提交号` 标签，便于选择同一源码版本。相同提交重新构建时，该标签的镜像可能变化；如需严格固定，需将 Compose 中两项 `image` 分别改为对应镜像的 `@sha256:摘要` 格式，不能通过共用的 `MIYABI_IMAGE_TAG` 设置。当前仅构建绿联 DXP4800 的 N100 所使用的 `linux/amd64` 架构。请等待 GitHub Actions 全部成功后再更新镜像。
 
 本仓库的两份镜像包已公开，NAS 拉取时不需要登录 GHCR。镜像只包含项目代码，不包含本地数据库或 `.env`；GitHub 镜像包一旦公开，不能再改回私有。
 
