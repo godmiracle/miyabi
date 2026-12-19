@@ -10,7 +10,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from server import Catalogue, CatalogueError, cover_url, display_code, make_handler
+from server import AmbiguousWork, Catalogue, CatalogueError, PersonNotFound, cover_url, display_code, make_handler, work_identity
 from export_snapshot import export_snapshot
 
 
@@ -20,21 +20,29 @@ class CatalogueTest(unittest.TestCase):
         cls.data_dir = Path(tempfile.mkdtemp(prefix="miyabi-catalogue-test-"))
         works = [
             {"title": "Original one", "makerCode": "ABC-001", "cover": "https://example.org/1.jpg",
-             "releaseDate": "2025-02-01", "actresses": {"text": "Example actor"}, "genres": ["Drama"]},
+             "url": "https://example.org/posts/one", "releaseDate": "2025-02-01",
+             "actresses": {"text": "Example actor"}, "maleActors": {"text": "Another actor"}, "genres": ["Drama"]},
             {"title": "Original two", "code": "118abc00002", "cover": "javascript:alert(1)",
-             "releaseDate": "2024-01-01", "genres": [{"name": "Action"}]},
+             "url": "https://example.org/posts/two", "releaseDate": "2024-01-01", "genres": [{"name": "Action"}]},
         ]
         with sqlite3.connect(cls.data_dir / "avdanyu.db") as conn:
             conn.execute("CREATE TABLE months (month TEXT PRIMARY KEY, data TEXT NOT NULL)")
             conn.execute("INSERT INTO months VALUES (?, ?)", ("2025-02", json.dumps({"works": works})))
         with sqlite3.connect(cls.data_dir / "avdanyu-index.db") as conn:
-            conn.execute("CREATE TABLE works (id INTEGER PRIMARY KEY, month TEXT, ord INTEGER, title TEXT, date TEXT, delivery_date TEXT, search_text TEXT)")
+            conn.execute("CREATE TABLE works (id INTEGER PRIMARY KEY, month TEXT, ord INTEGER, work_key TEXT, title TEXT, date TEXT, delivery_date TEXT, search_text TEXT)")
             conn.execute("CREATE TABLE work_codes (work_id INTEGER, code_token TEXT, code_key TEXT)")
-            conn.executemany("INSERT INTO works VALUES (?, ?, ?, ?, ?, ?, ?)", [
-                (1, "2025-02", 0, "Original one", "2025-02-01", "", "abc-001 original one example actor"),
-                (2, "2025-02", 1, "Original two", "2024-01-01", "", "abc-002 original two"),
+            conn.execute("CREATE TABLE work_people (work_id INTEGER, role TEXT, name TEXT, name_norm TEXT)")
+            conn.executemany("INSERT INTO works VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
+                (1, "2025-02", 0, "code:abc001|Original one", "Original one", "2025-02-01", "", "abc-001 original one example actor"),
+                (2, "2025-02", 1, "code:abc002|Original two", "Original two", "2024-01-01", "", "abc-002 original two"),
             ])
             conn.executemany("INSERT INTO work_codes VALUES (?, ?, ?)", [(1, "abc-001", "abc1"), (2, "abc-002", "abc2")])
+            conn.executemany("INSERT INTO work_people VALUES (?, ?, ?, ?)", [
+                (1, "actress", "Example actor", "example actor"),
+                (1, "actress", "Example actor", "example actor"),
+                (1, "actor", "Another actor", "another actor"),
+                (2, "actor", "Example actor", "example actor"),
+            ])
         (cls.data_dir / "translations.json").write_text(json.dumps({"Original one": "测试中文标题"}), encoding="utf-8")
         cls.catalogue = Catalogue(cls.data_dir)
 
@@ -43,10 +51,120 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual((page["total"], len(page["items"])), (2, 1))
         self.assertEqual(page["items"][0]["title"], "测试中文标题")
         self.assertEqual(page["items"][0]["actresses"], "Example actor")
-        self.assertEqual(self.catalogue.list_works(page=2, page_size=1)["items"][0]["id"], "2")
+        self.assertEqual(self.catalogue.list_works(page=2, page_size=1)["items"][0]["id"], self.catalogue.get_work(2)["id"])
         self.assertEqual(self.catalogue.get_work(2)["code"], "ABC-002")
         self.assertEqual(self.catalogue.get_work(2)["genres"], ["Action"])
         self.assertIsNone(self.catalogue.get_work(999))
+
+    def test_stable_work_and_person_links(self):
+        work = self.catalogue.get_work(1)
+        self.assertRegex(work["id"], r"^w1_[0-9a-f]{64}$")
+        self.assertEqual(self.catalogue.get_work(work["id"])["code"], "ABC-001")
+        self.assertEqual(work["source_url"], "https://example.org/posts/one")
+        self.assertEqual(len(work["people"]), 2)  # Duplicate indexed names are shown once.
+        person = work["people"][0]
+        self.assertRegex(person["id"], r"^p1_[0-9a-f]{64}$")
+        self.assertEqual(person["role"], "actress")
+        filtered = self.catalogue.list_works(person_id=person["id"])
+        self.assertEqual(filtered["total"], 1)
+        self.assertEqual(filtered["items"][0]["id"], work["id"])
+        self.assertEqual(filtered["person"], person)
+        self.assertEqual(self.catalogue.list_works(person_id=person["id"], query="not found")["total"], 0)
+        self.assertEqual(self.catalogue.list_works(person_id=person["id"], year="2023")["total"], 0)
+        # The same name with a different indexed role is not silently merged.
+        other_role = self.catalogue.get_work(2)["people"][0]
+        self.assertNotEqual(person["id"], other_role["id"])
+        self.assertEqual(self.catalogue.list_works(person_id=other_role["id"])["items"][0]["id"], self.catalogue.get_work(2)["id"])
+        with self.assertRaises(PersonNotFound):
+            self.catalogue.list_works(person_id="p1_" + "0" * 64)
+        with self.assertRaises(ValueError):
+            self.catalogue.list_works(person_id="invalid")
+
+    def test_ids_survive_reindex_reordering_and_title_edit(self):
+        parent = Path(tempfile.mkdtemp(prefix="miyabi-identity-test-"))
+        for name in ("avdanyu.db", "avdanyu-index.db", "translations.json"):
+            shutil.copyfile(self.data_dir / name, parent / name)
+        before = Catalogue(parent).get_work(1)
+        with sqlite3.connect(parent / "avdanyu.db") as conn:
+            data = json.loads(conn.execute("SELECT data FROM months").fetchone()[0])
+            data["works"][0]["title"] = "Changed source title"
+            data["works"].reverse()
+            conn.execute("UPDATE months SET data = ?", (json.dumps(data),))
+        with sqlite3.connect(parent / "avdanyu-index.db") as conn:
+            conn.execute("UPDATE works SET id = id + 100, ord = 1 - ord")
+            conn.execute("UPDATE works SET work_key = ? WHERE id = 101", ("code:abc001|Changed source title",))
+            conn.execute("UPDATE work_people SET work_id = work_id + 100")
+            conn.execute("UPDATE work_codes SET work_id = work_id + 100")
+        after = Catalogue(parent).get_work(before["id"])
+        self.assertEqual(after["original_title"], "Changed source title")
+        self.assertEqual(after["id"], before["id"])
+        self.assertEqual(after["people"][0]["id"], before["people"][0]["id"])
+        self.assertEqual(Catalogue(parent).list_works(person_id=before["people"][0]["id"])["items"][0]["id"], before["id"])
+
+    def test_duplicate_source_never_resolves_to_the_wrong_work(self):
+        parent = Path(tempfile.mkdtemp(prefix="miyabi-duplicate-test-"))
+        for name in ("avdanyu.db", "avdanyu-index.db"):
+            shutil.copyfile(self.data_dir / name, parent / name)
+        old_id = Catalogue(parent).get_work(1)["id"]
+        with sqlite3.connect(parent / "avdanyu.db") as conn:
+            data = json.loads(conn.execute("SELECT data FROM months").fetchone()[0])
+            data["works"][1]["url"] = data["works"][0]["url"]
+            conn.execute("UPDATE months SET data = ?", (json.dumps(data),))
+        catalogue = Catalogue(parent)
+        first, second = catalogue.get_work(1), catalogue.get_work(2)
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual(first["id"], old_id)
+        self.assertEqual(catalogue.get_work(first["id"])["code"], first["code"])
+        self.assertEqual(catalogue.get_work(second["id"])["code"], second["code"])
+
+        # A later snapshot has only the second work at the same source URL.
+        remaining = Path(tempfile.mkdtemp(prefix="miyabi-remaining-test-"))
+        shutil.copyfile(parent / "avdanyu.db", remaining / "avdanyu.db")
+        with sqlite3.connect(parent / "avdanyu-index.db") as source, sqlite3.connect(remaining / "avdanyu-index.db") as index:
+            for table in ("works", "work_codes", "work_people"):
+                definition = source.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()[0]
+                index.execute(definition)
+                column = "id" if table == "works" else "work_id"
+                rows = source.execute(f"SELECT * FROM {table} WHERE {column} = 2").fetchall()
+                if rows:
+                    index.executemany(f"INSERT INTO {table} VALUES ({','.join('?' for _ in rows[0])})", rows)
+        later = Catalogue(remaining)
+        self.assertIsNone(later.get_work(old_id))
+        self.assertEqual(later.get_work(second["id"])["code"], second["code"])
+
+    def test_identical_records_are_reported_as_ambiguous(self):
+        parent = Path(tempfile.mkdtemp(prefix="miyabi-identical-test-"))
+        for name in ("avdanyu.db", "avdanyu-index.db"):
+            shutil.copyfile(self.data_dir / name, parent / name)
+        with sqlite3.connect(parent / "avdanyu.db") as conn:
+            data = json.loads(conn.execute("SELECT data FROM months").fetchone()[0])
+            data["works"][1] = data["works"][0]
+            conn.execute("UPDATE months SET data = ?", (json.dumps(data),))
+        with sqlite3.connect(parent / "avdanyu-index.db") as conn:
+            conn.execute("UPDATE works SET work_key = (SELECT work_key FROM works WHERE id = 1) WHERE id = 2")
+        catalogue = Catalogue(parent)
+        identifier = catalogue.get_work(1)["id"]
+        self.assertEqual(catalogue.get_work(2)["id"], identifier)
+        with self.assertRaises(AmbiguousWork):
+            catalogue.get_work(identifier)
+
+    def test_work_identity_fallbacks(self):
+        self.assertEqual(work_identity({"url": "https://example.org/posts/a", "postId": 12, "code": "AB-001"}, "key"), "url:https://example.org/posts/a\0number:ab001")
+        self.assertEqual(work_identity({"url": "https://example.org/2025/02/", "postId": 12}, "key"), "post:12\0key:key")
+        self.assertEqual(work_identity({"url": "javascript:bad"}, "key"), "key:key")
+
+    def test_identity_cache_rebuilds_when_source_changes(self):
+        parent = Path(tempfile.mkdtemp(prefix="miyabi-reload-test-"))
+        for name in ("avdanyu.db", "avdanyu-index.db"):
+            shutil.copyfile(self.data_dir / name, parent / name)
+        catalogue = Catalogue(parent)
+        old_id = catalogue.get_work(1)["id"]
+        with sqlite3.connect(parent / "avdanyu.db") as conn:
+            data = json.loads(conn.execute("SELECT data FROM months").fetchone()[0])
+            data["works"][0]["url"] = "https://example.org/posts/a-different-source"
+            conn.execute("UPDATE months SET data = ?", (json.dumps(data),))
+        self.assertNotEqual(catalogue.get_work(1)["id"], old_id)
+        self.assertIsNone(catalogue.get_work(old_id))
 
     def test_display_code_formats(self):
         self.assertEqual(display_code({"code": "fc2ppv12345"}), "FC2-PPV-12345")
@@ -101,7 +219,7 @@ class CatalogueTest(unittest.TestCase):
         conn = sqlite3.connect(source / "avdanyu.db")
         try:
             self.assertEqual(conn.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
-            payload = json.dumps({"works": [{"title": "From WAL"}]})
+            payload = json.dumps({"works": [{"title": "From WAL"}, {"title": "Second work"}]})
             conn.execute("UPDATE months SET data = ? WHERE month = ?", (payload, "2025-02"))
             conn.commit()
             destination = parent / "snapshot"
@@ -119,10 +237,15 @@ class CatalogueTest(unittest.TestCase):
         try:
             base = f"http://127.0.0.1:{server.server_port}"
             with urllib.request.urlopen(base + "/api/avdanyu/works?page=2&page_size=1") as response:
-                self.assertEqual(json.load(response)["items"][0]["id"], "2")
+                self.assertEqual(json.load(response)["items"][0]["id"], self.catalogue.get_work(2)["id"])
             with urllib.request.urlopen(base + "/api/avdanyu/works/1") as response:
-                self.assertEqual(json.load(response)["item"]["id"], "1")
-            for path, status in (("/api/avdanyu/works/999", 404), ("/api/avdanyu/works/99999999999999999999", 404), ("/api/avdanyu/works?page=0", 400), ("/other", 404)):
+                self.assertEqual(json.load(response)["item"]["id"], self.catalogue.get_work(1)["id"])
+            stable_work = self.catalogue.get_work(1)
+            with urllib.request.urlopen(base + "/api/avdanyu/works/" + stable_work["id"]) as response:
+                self.assertEqual(json.load(response)["item"]["id"], stable_work["id"])
+            with urllib.request.urlopen(base + "/api/avdanyu/works?person=" + stable_work["people"][0]["id"]) as response:
+                self.assertEqual(json.load(response)["total"], 1)
+            for path, status in (("/api/avdanyu/works/999", 404), ("/api/avdanyu/works/99999999999999999999", 404), ("/api/avdanyu/works?page=0", 400), ("/api/avdanyu/works?person=bad", 400), ("/api/avdanyu/works?person=p1_" + "0" * 64, 404), ("/other", 404)):
                 with self.assertRaises(urllib.error.HTTPError) as error:
                     urllib.request.urlopen(base + path)
                 self.assertEqual(error.exception.code, status)

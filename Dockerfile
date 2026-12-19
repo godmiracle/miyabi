@@ -10,7 +10,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --store-dir /pnpm/store
 
 COPY web/ ./
-RUN pnpm build
+RUN pnpm exec vitest run tests/local-discover-search.test.ts && pnpm build
 
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS server-builder
 
@@ -29,6 +29,7 @@ COPY embed.go embed_dev.go ./
 COPY --from=web-builder /build/web/dist ./web/dist
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
+    go test -v -mod=readonly ./internal/api -run '^TestAvdanyu' && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/miyabi ./cmd
 
 FROM scratch AS runtime

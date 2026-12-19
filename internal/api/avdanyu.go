@@ -13,7 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-var avdanyuDetailPath = regexp.MustCompile(`^/works/[0-9]+$`)
+var avdanyuDetailPath = regexp.MustCompile(`^/works/([0-9]+|w1_[0-9a-f]{64})$`)
 
 // avdanyuCatalogueHandler exposes only the catalogue's read-only endpoints.
 // Authentication remains on Miyabi, and no browser credentials are forwarded.
@@ -21,7 +21,8 @@ func avdanyuCatalogueHandler(signer *ImageSigner) gin.HandlerFunc {
 	base, parseErr := url.Parse(strings.TrimSpace(os.Getenv("MIYABI_AVDANYU_URL")))
 	coverHosts := avdanyuCoverHosts()
 	client := &http.Client{
-		Timeout: 20 * time.Second,
+		// The catalogue builds its read-only identity lookup on the first request.
+		Timeout: 60 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	return func(c *gin.Context) {

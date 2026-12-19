@@ -31,8 +31,11 @@ config.local.*
 coverage.*
 **/*.tsbuildinfo
 **/*_test.go
+!internal/api/avdanyu_test.go
 **/testdata
-web/tests
+web/tests/*
+!web/tests/setup.ts
+!web/tests/local-discover-search.test.ts
 
 Dockerfile*
 README.md

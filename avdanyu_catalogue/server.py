@@ -8,10 +8,13 @@ import os
 import re
 import sqlite3
 import unicodedata
+from collections import defaultdict
 from contextlib import closing
 from functools import lru_cache
+from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
 
@@ -19,6 +22,14 @@ LOG = logging.getLogger("avdanyu_catalogue")
 
 
 class CatalogueError(Exception):
+    pass
+
+
+class PersonNotFound(Exception):
+    pass
+
+
+class AmbiguousWork(Exception):
     pass
 
 
@@ -83,6 +94,34 @@ def cover_url(value):
         return ""
 
 
+def stable_id(prefix, value):
+    return prefix + sha256(value.encode("utf-8")).hexdigest()
+
+
+def work_identity(work, work_key):
+    """Combine the source with this work's own code, not a mutable SQLite row ID."""
+    url = cover_url(work.get("url"))
+    source = ""
+    if url:
+        path = urlsplit(url).path
+        # An archive or home page may contain many unrelated works.
+        if path not in ("", "/") and not re.fullmatch(r"/\d{4}/\d{1,2}/?", path):
+            source = "url:" + url
+    post_id = work.get("postId")
+    if not source and isinstance(post_id, (str, int)) and not isinstance(post_id, bool) and str(post_id).strip():
+        source = "post:" + str(post_id).strip()
+    if not source:
+        return "key:" + work_key
+    for field in ("code", "deliveryCode", "makerCode", "widgetCode"):
+        value = work.get(field)
+        if isinstance(value, str) and value.strip():
+            # Preserve prefixes and zeroes: fuzzy search equivalence is not identity.
+            number = re.sub(r"[^a-z0-9]", "", normalise(value.splitlines()[0]))
+            if number:
+                return source + "\0number:" + number
+    return source + "\0key:" + work_key
+
+
 def read_only_connection(path):
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
 
@@ -92,7 +131,7 @@ def db_fingerprint(path):
     for candidate in (path, Path(f"{path}-wal")):
         try:
             stat = candidate.stat()
-            result.append((stat.st_mtime_ns, stat.st_size))
+            result.append((stat.st_ino, stat.st_mtime_ns, stat.st_size))
         except FileNotFoundError:
             result.append(None)
     return tuple(result)
@@ -128,9 +167,79 @@ class Catalogue:
                 raise CatalogueError("翻译数据格式不正确。")
             self.translations = {k: v for k, v in translations.items() if isinstance(k, str) and isinstance(v, str)}
         self.translated_search = [(title, normalise(value)) for title, value in self.translations.items()]
+        self._indexes = None
+        self._indexes_lock = Lock()
 
-    def work_from_row(self, row, fingerprint):
+    def identity_indexes(self):
+        """Build read-only lookup maps; SQLite row IDs are only temporary references."""
+        with self._indexes_lock:
+            fingerprint = (db_fingerprint(self.source), db_fingerprint(self.index))
+            if self._indexes and self._indexes[0] == fingerprint:
+                return self._indexes
+
+            groups = defaultdict(list)
+            people = {}
+            with closing(read_only_connection(self.index)) as index, closing(read_only_connection(self.source)) as source:
+                month, works = None, None
+                rows = index.execute("SELECT id, month, ord, work_key FROM works ORDER BY month, ord")
+                for work_id, current_month, ordinal, work_key in rows:
+                    if current_month != month:
+                        month = current_month
+                        row = source.execute("SELECT data FROM months WHERE month = ?", (month,)).fetchone()
+                        if not row:
+                            raise CatalogueError("作品索引与原始数据库不一致，请检查数据文件。")
+                        data = json.loads(row[0])
+                        works = data.get("works") if isinstance(data, dict) else None
+                    if not isinstance(works, list) or ordinal < 0 or ordinal >= len(works) or not isinstance(works[ordinal], dict):
+                        raise CatalogueError("作品索引与原始数据库不一致，请检查数据文件。")
+                    primary = stable_id("w1_", work_identity(works[ordinal], work_key))
+                    groups[primary].append((work_id, work_key, month, ordinal))
+                for role, name_norm, name in index.execute(
+                    "SELECT role, name_norm, min(name) FROM work_people "
+                    "WHERE role IN ('actress', 'actor') AND name_norm <> '' GROUP BY role, name_norm"
+                ):
+                    person_id = stable_id("p1_", role + "\0" + name_norm)
+                    people[person_id] = {"id": person_id, "name": name, "role": role, "name_norm": name_norm}
+
+            by_row, by_stable = {}, {}
+
+            def add(identifier, refs):
+                # Identical records cannot be distinguished safely. Never select one silently.
+                by_stable[identifier] = refs[0][0] if len(refs) == 1 else None
+                for ref in refs:
+                    by_row[ref[0]] = identifier
+
+            for primary, refs in groups.items():
+                if len(refs) == 1:
+                    add(primary, refs)
+                    continue
+                # Preserve an ambiguity marker for links made before a duplicate appeared.
+                by_stable[primary] = None
+                variants = defaultdict(list)
+                for ref in refs:
+                    variants[stable_id("w1_", primary + "\0" + ref[1])].append(ref)
+                for variant, same_key in variants.items():
+                    if len(same_key) == 1:
+                        add(variant, same_key)
+                        continue
+                    by_stable[variant] = None
+                    distinct = defaultdict(list)
+                    for ref in same_key:
+                        work = month_works(str(self.source.resolve()), ref[2], fingerprint[0])[ref[3]]
+                        content = json.dumps(work, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+                        distinct[stable_id("w1_", variant + "\0" + content)].append(ref)
+                    for identifier, identical in distinct.items():
+                        add(identifier, identical)
+
+            if fingerprint != (db_fingerprint(self.source), db_fingerprint(self.index)):
+                raise CatalogueError("数据正在更新，请稍后重试。")
+            self._indexes = (fingerprint, by_row, by_stable, people)
+            return self._indexes
+
+    def work_from_row(self, row, fingerprint, by_row, people=None):
         work_id, month, ordinal = row
+        if work_id not in by_row:
+            raise CatalogueError("数据正在更新，请稍后重试。")
         works = month_works(str(self.source.resolve()), month, fingerprint)
         if ordinal < 0 or ordinal >= len(works) or not isinstance(works[ordinal], dict):
             raise CatalogueError("作品索引与原始数据库不一致，请检查数据文件。")
@@ -144,7 +253,7 @@ class Catalogue:
         else:
             genres = []
         return {
-            "id": str(work_id),
+            "id": by_row[work_id],
             "code": display_code(work),
             "title": self.translations.get(original_title) or original_title,
             "original_title": original_title,
@@ -159,9 +268,11 @@ class Catalogue:
             "maker": text(work.get("maker")),
             "label": text(work.get("label")),
             "genres": [item for item in genres if item],
+            "source_url": cover_url(work.get("url")),
+            "people": people or [],
         }
 
-    def list_works(self, page=1, page_size=36, query="", year=""):
+    def list_works(self, page=1, page_size=36, query="", year="", person_id=""):
         if not 1 <= page <= 1_000_000 or not 1 <= page_size <= 100:
             raise ValueError("分页参数无效。")
         query = query.strip()
@@ -169,7 +280,16 @@ class Catalogue:
             raise ValueError("搜索内容过长。")
         if year and not re.fullmatch(r"[0-9]{4}", year):
             raise ValueError("年份格式无效。")
+        if person_id and not re.fullmatch(r"p1_[0-9a-f]{64}", person_id):
+            raise ValueError("演员标识无效。")
+        fingerprint, by_row, _, people = self.identity_indexes()
         conditions, values = [], []
+        person = people.get(person_id) if person_id else None
+        if person_id and not person:
+            raise PersonNotFound()
+        if person:
+            conditions.append("w.id IN (SELECT work_id FROM work_people WHERE role = ? AND name_norm = ?)")
+            values.extend((person["role"], person["name_norm"]))
         if year:
             conditions.append("w.month >= ? AND w.month < ?")
             values.extend((f"{year}-01", f"{int(year) + 1:04d}-01"))
@@ -197,16 +317,37 @@ class Catalogue:
             years = [row[0] for row in conn.execute(
                 "SELECT DISTINCT substr(month, 1, 4) FROM works WHERE length(month) = 7 ORDER BY 1 DESC"
             )]
-        fingerprint = db_fingerprint(self.source)
-        items = [self.work_from_row(row, fingerprint) for row in rows]
-        return {"items": items, "total": total, "page": page, "page_size": page_size, "years": years}
+        items = [self.work_from_row(row, fingerprint[0], by_row) for row in rows]
+        if fingerprint != (db_fingerprint(self.source), db_fingerprint(self.index)):
+            raise CatalogueError("数据正在更新，请稍后重试。")
+        public_person = {key: value for key, value in person.items() if key != "name_norm"} if person else None
+        return {"items": items, "total": total, "page": page, "page_size": page_size, "years": years, "person": public_person}
 
     def get_work(self, work_id):
+        fingerprint, by_row, by_stable, _ = self.identity_indexes()
+        if isinstance(work_id, str):
+            if work_id not in by_stable:
+                return None
+            work_id = by_stable[work_id]
+            if work_id is None:
+                raise AmbiguousWork()
         with closing(read_only_connection(self.index)) as conn:
             row = conn.execute("SELECT id, month, ord FROM works WHERE id = ?", (work_id,)).fetchone()
+            person_rows = conn.execute(
+                "SELECT role, name, name_norm FROM work_people WHERE work_id = ? ORDER BY rowid", (work_id,)
+            ).fetchall() if row else []
         if row is None:
             return None
-        return self.work_from_row(row, db_fingerprint(self.source))
+        seen, people = set(), []
+        for role, name, name_norm in person_rows:
+            if role not in ("actress", "actor") or not name or not name_norm or (role, name_norm) in seen:
+                continue
+            seen.add((role, name_norm))
+            people.append({"id": stable_id("p1_", role + "\0" + name_norm), "name": name, "role": role})
+        work = self.work_from_row(row, fingerprint[0], by_row, people)
+        if fingerprint != (db_fingerprint(self.source), db_fingerprint(self.index)):
+            raise CatalogueError("数据正在更新，请稍后重试。")
+        return work
 
 
 def make_handler(catalogue):
@@ -232,17 +373,23 @@ def make_handler(catalogue):
                     first = lambda key, default="": params.get(key, [default])[0]
                     result = catalogue.list_works(
                         page=int(first("page", "1")), page_size=int(first("page_size", "36")),
-                        query=first("q"), year=first("year"),
+                        query=first("q"), year=first("year"), person_id=first("person"),
                     )
                     self.respond(200, result)
                     return
-                match = re.fullmatch(r"/api/avdanyu/works/([0-9]+)", request.path)
+                match = re.fullmatch(r"/api/avdanyu/works/([0-9]+|w1_[0-9a-f]{64})", request.path)
                 if match:
-                    work_id = int(match.group(1))
-                    work = catalogue.get_work(work_id) if work_id <= 2**63 - 1 else None
+                    work_id = match.group(1)
+                    if work_id.isdecimal():
+                        work_id = int(work_id)
+                    work = catalogue.get_work(work_id) if isinstance(work_id, str) or work_id <= 2**63 - 1 else None
                     self.respond(200, {"item": work}) if work else self.respond(404, {"error": "作品不存在。"})
                     return
                 self.respond(404, {"error": "接口不存在。"})
+            except PersonNotFound:
+                self.respond(404, {"error": "演员不存在。"})
+            except AmbiguousWork:
+                self.respond(409, {"error": "存在无法区分的重复作品，请检查作品数据。"})
             except (CatalogueError, sqlite3.Error, OSError, json.JSONDecodeError):
                 LOG.exception("Catalogue request failed")
                 self.respond(503, {"error": "作品数据暂不可用，请检查数据库及索引。"})

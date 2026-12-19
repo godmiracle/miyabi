@@ -76,3 +76,20 @@ func TestAvdanyuCatalogueRejectsOtherPaths(t *testing.T) {
 		t.Fatalf("status = %d", response.Code)
 	}
 }
+
+func TestAvdanyuDetailPaths(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{"/works/1", true},
+		{"/works/w1_" + strings.Repeat("a", 64), true},
+		{"/works/w1_" + strings.Repeat("a", 63), false},
+		{"/works/w1_" + strings.Repeat("z", 64), false},
+		{"/works/w1_" + strings.Repeat("a", 64) + "/other", false},
+	} {
+		if got := avdanyuDetailPath.MatchString(tc.path); got != tc.want {
+			t.Errorf("path %q matched %t, want %t", tc.path, got, tc.want)
+		}
+	}
+}
