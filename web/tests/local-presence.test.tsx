@@ -1,0 +1,58 @@
+import assert from 'node:assert/strict'
+import type { PropsWithChildren } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { beforeEach, test, vi } from 'vitest'
+
+import { LocalDiscoverPage } from '@/features/discover/local-page'
+
+const fixture = vi.hoisted(() => ({ state: 'ready', hasLocal: true, statusError: false }))
+vi.mock('@/stores/theme', () => ({ useTheme: () => ({ resolvedTheme: 'light' }) }))
+vi.mock('@/api/client', () => ({ apiGet: vi.fn(), apiPost: vi.fn(), describeApiError: () => '请求失败' }))
+vi.mock('@/components/media-image', () => ({ MediaImage: () => <div /> }))
+vi.mock('@/features/discover/viewer-header', () => ({
+  ViewerHeader: ({ children }: PropsWithChildren) => <header>{children}</header>
+}))
+vi.mock('@tanstack/react-query', () => ({
+  useMutation: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
+  useQuery: ({ queryKey }: { queryKey: unknown[] }) => {
+    if (queryKey[1] === 'local-status') return {
+      data: { state: fixture.state, files: 1, unidentified: 0, skipped_links: 0, generation: 1 },
+      isError: fixture.statusError, refetch: vi.fn()
+    }
+    if (queryKey[1] === 'works') return {
+      data: {
+        items: [{ id: 'w1_test', code: 'ABC-001', title: '示例作品', original_title: '示例作品', cover: '', date: '',
+          published_date: '', maker: '', actresses: '', actors: '', local: fixture.hasLocal }],
+        total: 1, catalogue_total: 1, years: [], local_summary: { matched: 1, unmatched: 0, ambiguous: 0 }
+      },
+      isError: false, isPending: false, isFetching: false, refetch: vi.fn()
+    }
+    return { isPending: true, isError: false, refetch: vi.fn() }
+  }
+}))
+
+beforeEach(() => { fixture.state = 'ready'; fixture.hasLocal = true; fixture.statusError = false })
+
+test('ready viewer shows the local-only control and matched badge', () => {
+  const html = renderToStaticMarkup(<LocalDiscoverPage search={{ onlyLocal: true }} onSwitchSource={() => {}} onSearchChange={() => {}} />)
+  assert.match(html, /只看本地/)
+  assert.match(html, /class="avd-local-badge"/)
+  assert.match(html, /待匹配文件/)
+  assert.match(html, /已匹配 1 部作品/)
+})
+
+test('unscanned viewer does not display an old local badge', () => {
+  fixture.state = 'unscanned'
+  const html = renderToStaticMarkup(<LocalDiscoverPage search={{}} onSwitchSource={() => {}} onSearchChange={() => {}} />)
+  assert.match(html, /只看本地/)
+  assert.doesNotMatch(html, /class="avd-local-badge"/)
+  assert.match(html, /扫描本地/)
+})
+
+test('a status failure hides cached local badges and offers retry', () => {
+  fixture.statusError = true
+  const html = renderToStaticMarkup(<LocalDiscoverPage search={{}} onSwitchSource={() => {}} onSearchChange={() => {}} />)
+  assert.match(html, /无法读取本地扫描状态/)
+  assert.match(html, /重试状态/)
+  assert.doesNotMatch(html, /class="avd-local-badge"/)
+})

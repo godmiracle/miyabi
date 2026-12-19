@@ -3,6 +3,7 @@ export type LocalFilterKey = typeof LOCAL_FILTER_KEYS[number]
 export type LocalDiscoverSearch = Partial<Record<LocalFilterKey, string>> & {
   work?: string
   person?: string
+  onlyLocal?: true
   year?: string
   cast?: '1v1' | '1vN' | 'Nv1' | 'NvN' | 'femaleOnly' | 'pov'
   order?: 'asc'
@@ -46,5 +47,6 @@ export function validateLocalDiscoverSearch(search: Record<string, unknown>): Lo
   const size = sizeNumber === 50 || sizeNumber === 100 || sizeNumber === 200 ? sizeNumber : undefined
   const seed = randomSeed !== undefined && randomSeed <= 1_000_000_000 ? randomSeed : undefined
   const order = search.order === 'asc' ? 'asc' : undefined
-  return { ...filters, work, person, year, cast, order, seed, page, size }
+  const onlyLocal = search.onlyLocal === true || search.onlyLocal === 'true' || search.onlyLocal === '1' ? true : undefined
+  return { ...filters, work, person, year, cast, order, seed, page, size, onlyLocal }
 }

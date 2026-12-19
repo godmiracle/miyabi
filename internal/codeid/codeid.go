@@ -104,6 +104,27 @@ func Parse(name string) (string, bool) {
 	return code, code != ""
 }
 
+// FilenameCandidates returns complete filename tokens without stripping
+// subtitle/version suffixes. Callers must resolve ambiguity before assigning.
+func FilenameCandidates(name string) []string {
+	name = strings.ToUpper(separators.Replace(name))
+	name = removeNameNoise(name)
+	name = partNoise.ReplaceAllString(name, "$1$2")
+	var candidates []string
+	for offset := 0; offset < len(name); {
+		match := filenamePattern.FindStringSubmatchIndex(name[offset:])
+		if match == nil {
+			break
+		}
+		candidate := Normalize(name[offset+match[2] : offset+match[3]])
+		if candidate != "" && !fileMarker.MatchString(candidate) {
+			candidates = append(candidates, candidate)
+		}
+		offset += match[3]
+	}
+	return candidates
+}
+
 func removeNameNoise(name string) string {
 	return codecNoise.ReplaceAllString(domainNoise.ReplaceAllString(name, " "), " ")
 }

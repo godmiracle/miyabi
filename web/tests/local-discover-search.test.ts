@@ -8,7 +8,7 @@ test('preserves shareable work and performer links and local filters', () => {
   const person = `p1_${'b'.repeat(64)}`
   const result = validateLocalDiscoverSearch({
     work, person, q: ' test ', year: 2025, page: '3', size: '100', code: ' ABC-001 ',
-    director: ' director ', actress: '=actor', maker: 'maker', genre: 'genre', cast: '1vN', order: 'asc', seed: '123'
+    director: ' director ', actress: '=actor', maker: 'maker', genre: 'genre', cast: '1vN', order: 'asc', seed: '123', onlyLocal: '1'
   })
   assert.equal(result.work, work)
   assert.equal(result.person, person)
@@ -24,6 +24,7 @@ test('preserves shareable work and performer links and local filters', () => {
   assert.equal(result.cast, '1vN')
   assert.equal(result.order, 'asc')
   assert.equal(result.seed, 123)
+  assert.equal(result.onlyLocal, true)
 })
 
 test('rejects malformed identifiers and out-of-range filters', () => {
@@ -42,6 +43,7 @@ test('rejects malformed identifiers and out-of-range filters', () => {
   assert.equal(result.seed, undefined)
   assert.equal(validateLocalDiscoverSearch({ q: 123, page: 1 }).q, '123')
   assert.equal(validateLocalDiscoverSearch({ page: 1 }).page, undefined)
+  assert.equal(validateLocalDiscoverSearch({ onlyLocal: 'false' }).onlyLocal, undefined)
 })
 
 test('keeps old JavDB deep links separate from the local viewer', () => {

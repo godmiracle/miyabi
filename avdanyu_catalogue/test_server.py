@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from server import AmbiguousWork, Catalogue, CatalogueError, PersonNotFound, cover_url, display_code, make_handler, month_works, work_identity
+from server import AmbiguousWork, Catalogue, CatalogueError, PersonNotFound, cover_url, display_code, make_handler, month_works, strict_code_key, work_identity
 from export_snapshot import export_snapshot
 
 
@@ -68,6 +68,59 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual(self.catalogue.get_work(2)["code"], "ABC-002")
         self.assertEqual(self.catalogue.get_work(2)["genres"], ["Action"])
         self.assertIsNone(self.catalogue.get_work(999))
+
+    def test_local_filter_applies_before_pagination_and_counts_works(self):
+        codes = ("ABC-1", "ABC-001", "MISSING-999")
+        page = self.catalogue.list_works(page=1, page_size=1, local_codes=codes)
+        self.assertEqual(page["total"], 2)
+        self.assertEqual(page["local_summary"], {"matched": 1, "unmatched": 1, "ambiguous": 0})
+        self.assertTrue(page["items"][0]["local"])
+        filtered = self.catalogue.list_works(page=1, page_size=1, local_codes=codes, only_local=True)
+        self.assertEqual((filtered["total"], filtered["catalogue_total"]), (1, 2))
+        self.assertEqual(filtered["items"][0]["code"], "ABC-001")
+        self.assertEqual(self.catalogue.list_works(page=2, page_size=1, local_codes=codes, only_local=True)["items"], [])
+        self.assertEqual(self.catalogue.list_works(query="not found", local_codes=codes, only_local=True)["total"], 0)
+
+    def test_ambiguous_local_code_does_not_mark_multiple_works(self):
+        parent = Path(tempfile.mkdtemp(prefix="miyabi-local-ambiguous-test-"))
+        for name in ("avdanyu.db", "avdanyu-index.db"):
+            shutil.copyfile(self.data_dir / name, parent / name)
+        with sqlite3.connect(parent / "avdanyu-index.db") as conn:
+            conn.execute("UPDATE work_codes SET code_token = ?, code_key = ? WHERE work_id = 2", ("abc-001", "abc1"))
+        catalogue = Catalogue(parent)
+        page = catalogue.list_works(local_codes=("ABC-001",), only_local=True)
+        self.assertEqual(page["total"], 0)
+        self.assertEqual(page["local_summary"], {"matched": 0, "unmatched": 0, "ambiguous": 1})
+        self.assertEqual(catalogue.local_report(("ABC-001",))["ambiguous"], ["ABC-001"])
+
+    def test_local_code_matching_keeps_distinct_prefixes_and_suffixes(self):
+        self.assertEqual(strict_code_key("ＡＢＣ－００１"), strict_code_key("abc1"))
+        self.assertNotEqual(strict_code_key("259ABC-001"), strict_code_key("ABC-001"))
+        self.assertNotEqual(strict_code_key("ABC-001A"), strict_code_key("ABC-001"))
+        self.assertEqual(strict_code_key("FC2-PPV-123"), strict_code_key("FC2-123"))
+        self.assertNotEqual(strict_code_key("060326-001"), strict_code_key("060326-01"))
+
+    def test_local_matches_fc2_and_padded_suffix_variants(self):
+        parent = Path(tempfile.mkdtemp(prefix="miyabi-local-variants-test-"))
+        for name in ("avdanyu.db", "avdanyu-index.db"):
+            shutil.copyfile(self.data_dir / name, parent / name)
+        with sqlite3.connect(parent / "avdanyu-index.db") as conn:
+            conn.execute("UPDATE work_codes SET code_token = ?, code_key = ? WHERE work_id = 1", ("fc2-123", "fc2123"))
+            conn.execute("UPDATE work_codes SET code_token = ?, code_key = ? WHERE work_id = 2", ("abc-1a", "abc1a"))
+        page = Catalogue(parent).list_works(local_codes=("FC2-PPV-123", "ABC-001A"), only_local=True)
+        self.assertEqual(page["total"], 2)
+        self.assertEqual(page["local_summary"]["matched"], 2)
+
+    def test_local_equivalent_spellings_on_multiple_works_are_ambiguous(self):
+        parent = Path(tempfile.mkdtemp(prefix="miyabi-local-conflict-test-"))
+        for name in ("avdanyu.db", "avdanyu-index.db"):
+            shutil.copyfile(self.data_dir / name, parent / name)
+        with sqlite3.connect(parent / "avdanyu-index.db") as conn:
+            conn.execute("UPDATE work_codes SET code_token = ?, code_key = ? WHERE work_id = 1", ("fc2-ppv-123", "fc2ppv123"))
+            conn.execute("UPDATE work_codes SET code_token = ?, code_key = ? WHERE work_id = 2", ("fc2-123", "fc2123"))
+        page = Catalogue(parent).list_works(local_codes=("FC2-PPV-123",), only_local=True)
+        self.assertEqual(page["total"], 0)
+        self.assertEqual(page["local_summary"]["ambiguous"], 1)
 
     def test_stable_work_and_person_links(self):
         work = self.catalogue.get_work(1)
@@ -328,6 +381,14 @@ class CatalogueTest(unittest.TestCase):
             with urllib.request.urlopen(base + "/api/avdanyu/works?code=ABC-001&genre=Drama&cast=1v1&page_size=200") as response:
                 result = json.load(response)
                 self.assertEqual((result["total"], result["page_size"]), (1, 200))
+            local_data = json.dumps({"local_codes": ["ABC-001", "MISSING-999"]}).encode()
+            local_request = urllib.request.Request(base + "/api/avdanyu/works?only_local=1", data=local_data, method="POST")
+            with urllib.request.urlopen(local_request) as response:
+                result = json.load(response)
+                self.assertEqual((result["total"], result["items"][0]["local"]), (1, True))
+            report_request = urllib.request.Request(base + "/api/avdanyu/local-report", data=local_data, method="POST")
+            with urllib.request.urlopen(report_request) as response:
+                self.assertEqual(json.load(response)["unmatched"], ["MISSING-999"])
             for path, status in (("/api/avdanyu/works/999", 404), ("/api/avdanyu/works/99999999999999999999", 404), ("/api/avdanyu/works?page=0", 400), ("/api/avdanyu/works?cast=bad", 400), ("/api/avdanyu/works?person=bad", 400), ("/api/avdanyu/works?person=p1_" + "0" * 64, 404), ("/other", 404)):
                 with self.assertRaises(urllib.error.HTTPError) as error:
                     urllib.request.urlopen(base + path)

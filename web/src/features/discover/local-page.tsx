@@ -1,9 +1,9 @@
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import { CheckIcon, CopyIcon, SearchIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 
-import { apiGet, describeApiError } from '@/api/client'
+import { apiGet, apiPost, describeApiError } from '@/api/client'
 import { MediaImage } from '@/components/media-image'
 import { LOCAL_FILTER_KEYS, type LocalDiscoverSearch, type LocalFilterKey } from '@/features/discover/local-search'
 import { ViewerHeader } from '@/features/discover/viewer-header'
@@ -44,6 +44,7 @@ type LocalWork = {
   source_url: string
   people: LocalPerson[]
   entities: LocalEntity[]
+  local?: boolean
 }
 
 type LocalWorkPage = {
@@ -54,6 +55,25 @@ type LocalWorkPage = {
   page_size: number
   years: string[]
   person: LocalPerson | null
+  local_summary?: { matched: number; unmatched: number; ambiguous: number }
+  local_error?: string
+}
+
+type LocalStatus = {
+  state: 'unconfigured' | 'unscanned' | 'scanning' | 'ready' | 'error'
+  files: number
+  unidentified: number
+  skipped_links: number
+  scanned_at?: string
+  generation: number
+  message?: string
+}
+
+type LocalIssuePage = {
+  items: { source: string; path: string; code?: string; reason: string }[]
+  total: number
+  page: number
+  page_size: number
 }
 
 type SearchChange = (next: Partial<LocalDiscoverSearch>, options?: { replace?: boolean }) => void
@@ -91,14 +111,35 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
   const { resolvedTheme: theme } = useTheme()
   const [draft, setDraft] = useState<FilterDraft>(() => filterValues(search))
   const [composing, setComposing] = useState(false)
+  const [issuesOpen, setIssuesOpen] = useState(false)
   const gridRef = useRef<HTMLDivElement>(null)
+  const localStatus = useQuery({
+    queryKey: ['avdanyu', 'local-status'],
+    queryFn: ({ signal }) => apiGet<LocalStatus>('/api/avdanyu/local-status', undefined, signal),
+    refetchInterval: query => query.state.data?.state === 'scanning' ? 1500 : 30_000
+  })
+  const scanLocal = useMutation({
+    mutationFn: () => apiPost('/api/avdanyu/local-scan'),
+    onSuccess: () => void localStatus.refetch()
+  })
+  const autoScanStarted = useRef(false)
+  useEffect(() => {
+    if (localStatus.data?.state === 'ready') autoScanStarted.current = false
+    if (localStatus.isError || localStatus.data?.state !== 'unscanned' || autoScanStarted.current) return
+    autoScanStarted.current = true
+    scanLocal.mutate()
+  }, [localStatus.data?.state, localStatus.isError, scanLocal.mutate])
+  const localReady = !localStatus.isError && localStatus.data?.state === 'ready'
+  const localRevision = localReady ? `${localStatus.data?.generation ?? 0}:${localStatus.data?.scanned_at ?? ''}` : undefined
   const page = search.page ?? 1
   const pageSize = search.size ?? 25
   const committedFilters = JSON.stringify(LOCAL_FILTER_KEYS.map(key => search[key] ?? ''))
   const draftFilters = JSON.stringify(LOCAL_FILTER_KEYS.map(key => draft[key].trim()))
   const filterKey = JSON.stringify({
     filters: committedFilters, year: search.year, person: search.person, cast: search.cast,
-    order: search.order, seed: search.seed, size: pageSize
+    order: search.order, seed: search.seed, size: pageSize, onlyLocal: search.onlyLocal,
+    localState: localStatus.isError ? 'error' : localStatus.data?.state,
+    localGeneration: localRevision
   })
   const works = useQuery({
     queryKey: ['avdanyu', 'works', filterKey, page],
@@ -106,8 +147,10 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
       q: search.q, code: search.code, director: search.director, actress: search.actress,
       actor: search.actor, maker: search.maker, label: search.label, series: search.series,
       genre: search.genre, year: search.year, person: search.person, cast: search.cast,
-      order: search.order, seed: search.seed, page, page_size: pageSize
+      order: search.order, seed: search.seed, page, page_size: pageSize,
+      only_local: search.onlyLocal ? '1' : undefined
     }, signal),
+    enabled: !search.onlyLocal || localReady,
     placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === filterKey ? previous : undefined,
     staleTime: 60_000
   })
@@ -130,7 +173,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
 
   function clearFilters() {
     setDraft(filterValues({}))
-    onSearchChange({ ...emptyFilters(), person: undefined, cast: undefined, page: undefined })
+    onSearchChange({ ...emptyFilters(), person: undefined, cast: undefined, onlyLocal: undefined, page: undefined })
   }
 
   function showPerson(person: LocalPerson) {
@@ -202,8 +245,36 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
             <option value="pov">POV</option>
           </select>
           <button type="button" className="avd-button" onClick={clearFilters}>× 清空</button>
+          <label className="avd-local-toggle" title="仅包括已扫描并匹配的 NAS 目录中的 STRM 和视频文件">
+            <input
+              type="checkbox"
+              checked={Boolean(search.onlyLocal)}
+              disabled={(!localReady || Boolean(works.data?.local_error)) && !search.onlyLocal}
+              onChange={event => onSearchChange({ onlyLocal: event.target.checked ? true : undefined, page: undefined })}
+            />
+            只看本地
+          </label>
           <span className="avd-stat" aria-live="polite">{stat}</span>
         </form>
+
+        <div className="avd-local-status" aria-live="polite">
+          <span>
+            {localStatus.isError ? '无法读取本地扫描状态。' : !localStatus.data ? '正在检查本地目录…' :
+              localReady ? `上次扫描 ${(localStatus.data?.files ?? 0).toLocaleString()} 个文件 · 已匹配 ${works.data?.local_summary?.matched?.toLocaleString() ?? '…'} 部作品${localStatus.data?.scanned_at ? ` · ${new Date(localStatus.data.scanned_at).toLocaleString()}` : ''}` :
+                localStatus.data.message}
+            {localReady && localStatus.data?.skipped_links ? ` · 跳过 ${localStatus.data.skipped_links} 个符号链接` : ''}
+          </span>
+          {localStatus.data && !localStatus.isError && localStatus.data.state !== 'unconfigured' ? (
+            <button type="button" className="avd-button" disabled={scanLocal.isPending || localStatus.data?.state === 'scanning'} onClick={() => scanLocal.mutate()}>
+              {localStatus.data?.state === 'scanning' || scanLocal.isPending ? '正在扫描…' : '扫描本地'}
+            </button>
+          ) : null}
+          {localReady ? <button type="button" className="avd-button" onClick={() => setIssuesOpen(true)}>待匹配文件</button> : null}
+          {localStatus.isError ? <button type="button" className="avd-button" onClick={() => void localStatus.refetch()}>重试状态</button> : null}
+          {localReady && works.data?.local_error ? <span role="alert">{works.data.local_error}</span> : null}
+          {localReady && works.data?.local_error ? <button type="button" className="avd-button" onClick={() => void works.refetch()}>重试匹配</button> : null}
+          {scanLocal.isError ? <span role="alert">{describeApiError(scanLocal.error)}</span> : null}
+        </div>
 
         {search.person ? (
           <div className="avd-person-filter">
@@ -215,7 +286,9 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
         {works.data ? <ViewerPager search={search} total={works.data.total} onSearchChange={onSearchChange} /> : null}
 
         <div className="avd-grid" ref={gridRef} aria-busy={works.isFetching}>
-          {works.isError ? (
+          {search.onlyLocal && !localReady ? (
+            <div className="avd-empty">{localStatus.isError ? '无法读取本地扫描状态，请重试。' : localStatus.data?.message || '正在检查本地目录…'}</div>
+          ) : works.isError ? (
             <div className="avd-error">
               <p>{describeApiError(works.error)}</p>
               <button type="button" className="avd-button" onClick={() => void works.refetch()}>重试</button>
@@ -239,6 +312,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
               <div className="avd-card-poster">
                 <MediaImage source={work.cover} alt="" width={600} className="object-cover" />
                 {work.published_date || work.date ? <span className="avd-date">{work.published_date || work.date}</span> : null}
+                {localReady && work.local ? <span className="avd-local-badge">本地</span> : null}
               </div>
               <div className="avd-card-info">
                 <div className="avd-card-title">{work.original_title || work.title || work.code}</div>
@@ -260,7 +334,59 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
         onPerson={showPerson}
         onEntity={showEntity}
       />
+      <LocalIssuesDrawer open={issuesOpen} onOpenChange={setIssuesOpen} theme={theme} generation={localRevision} />
     </div>
+  )
+}
+
+function LocalIssuesDrawer({ open, onOpenChange, theme, generation }: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  theme: ViewerTheme
+  generation?: string
+}) {
+  const [page, setPage] = useState(1)
+  const issues = useQuery({
+    queryKey: ['avdanyu', 'local-report', generation, page],
+    queryFn: ({ signal }) => apiGet<LocalIssuePage>('/api/avdanyu/local-report', { page }, signal),
+    enabled: open && generation !== undefined
+  })
+  useEffect(() => { if (open) setPage(1) }, [open, generation])
+  const pages = Math.max(1, Math.ceil((issues.data?.total ?? 0) / (issues.data?.page_size ?? 50)))
+
+  return (
+    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      {open ? (
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Backdrop className="avd-backdrop" />
+          <DialogPrimitive.Popup className="avd-drawer" data-avd-theme={theme}>
+            <DialogPrimitive.Close className="avd-button avd-drawer-close">× 关闭</DialogPrimitive.Close>
+            <DialogPrimitive.Title className="avd-detail-title">待匹配文件</DialogPrimitive.Title>
+            <DialogPrimitive.Description className="avd-detail-meta">只显示上次扫描中未识别、未匹配或存在歧义的文件，不会修改源文件。</DialogPrimitive.Description>
+            {generation === undefined ? <div className="avd-empty">本地扫描状态不可用，请稍后重试。</div> : issues.isPending ? <div className="avd-empty">正在检查匹配结果…</div> : issues.isError ? (
+              <div className="avd-empty"><p>{describeApiError(issues.error)}</p><button type="button" className="avd-button" onClick={() => void issues.refetch()}>重试</button></div>
+            ) : issues.data.items.length === 0 ? <div className="avd-empty">没有待匹配文件。</div> : (
+              <>
+                <p className="avd-detail-meta">共 {issues.data.total.toLocaleString()} 个文件</p>
+                <div className="avd-issues">
+                  {issues.data.items.map((item, index) => (
+                    <div className="avd-issue" key={`${item.source}-${item.path}-${index}`}>
+                      <strong>{item.path}</strong>
+                      <span>{[item.source, item.code, item.reason].filter(Boolean).join(' · ')}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="avd-pager">
+                  <button type="button" className="avd-button" disabled={page <= 1} onClick={() => setPage(value => value - 1)}>上一页</button>
+                  <span>第 {page} / {pages} 页</span>
+                  <button type="button" className="avd-button" disabled={page >= pages} onClick={() => setPage(value => value + 1)}>下一页</button>
+                </div>
+              </>
+            )}
+          </DialogPrimitive.Popup>
+        </DialogPrimitive.Portal>
+      ) : null}
+    </DialogPrimitive.Root>
   )
 }
 

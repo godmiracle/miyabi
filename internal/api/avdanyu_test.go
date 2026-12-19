@@ -30,7 +30,7 @@ func TestAvdanyuCatalogueHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	router := gin.New()
-	router.GET("/api/avdanyu/*path", avdanyuCatalogueHandler(signer))
+	router.GET("/api/avdanyu/*path", avdanyuCatalogueHandler(signer, nil))
 	request := httptest.NewRequest(http.MethodGet, "/api/avdanyu/works?page=2", nil)
 	request.Header.Set("Cookie", "example=value")
 	request.Header.Set("Authorization", "Bearer example")
@@ -69,7 +69,7 @@ func TestAvdanyuCatalogueRejectsOtherPaths(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	t.Setenv("MIYABI_AVDANYU_URL", "http://127.0.0.1:1")
 	router := gin.New()
-	router.GET("/api/avdanyu/*path", avdanyuCatalogueHandler(nil))
+	router.GET("/api/avdanyu/*path", avdanyuCatalogueHandler(nil, nil))
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/avdanyu/other", nil))
 	if response.Code != http.StatusNotFound {

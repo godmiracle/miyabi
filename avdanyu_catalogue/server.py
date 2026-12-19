@@ -60,6 +60,58 @@ def code_key(value):
     return match.group(1) + str(int(match.group(2))) if match else value
 
 
+def strict_code_key(value):
+    """Comparison key that preserves prefixes, suffixes and multipart dates."""
+    value = unicodedata.normalize("NFKC", str(value or "")).strip().upper()
+    value = value.translate(str.maketrans({"－": "-", "﹣": "-", "–": "-", "—": "-", "＿": "_"}))
+    if not value:
+        return ""
+    fc2 = re.fullmatch(r"FC2[-_. ]*(?:PPV)?[-_. ]*(\d+)", value)
+    if fc2:
+        return f"FC2:PPV:{int(fc2.group(1))}"
+    date_code = re.fullmatch(r"(\d{6})[-_](\d{2,4})", value)
+    if date_code:
+        return f"DATE:{date_code.group(1)}:{date_code.group(2)}"
+    standard = re.fullmatch(r"([A-Z]+)[-_. ]*(\d+)([A-Z]?)", value)
+    if not standard:
+        standard = re.fullmatch(r"([A-Z0-9]*[A-Z][A-Z0-9]*)[-_. ]+(\d+)([A-Z]?)", value)
+    if standard:
+        return f"CODE:{standard.group(1)}:{int(standard.group(2))}:{standard.group(3)}"
+    return "RAW:" + value
+
+
+@lru_cache(maxsize=2)
+def local_associations(index_path, _fingerprint, local_codes):
+    """Resolve local numbers conservatively; ambiguous catalogue matches stay unassigned."""
+    representatives = defaultdict(list)
+    for code in local_codes:
+        key = strict_code_key(code)
+        if key:
+            representatives[key].append(code)
+    if not representatives:
+        return frozenset(), (), ()
+    candidates = defaultdict(set)
+    with closing(read_only_connection(Path(index_path))) as conn:
+        # The catalogue's search key deliberately collapses prefixes and does
+        # not group all zero-padding variants. Scan the read-only code index
+        # once per snapshot and verify using the stricter presence key instead.
+        rows = conn.execute("SELECT work_id, code_token FROM work_codes")
+        for work_id, token in rows:
+            key = strict_code_key(token)
+            if key in representatives:
+                candidates[key].add(work_id)
+    matched, unmatched, ambiguous = set(), [], []
+    for key, codes in representatives.items():
+        refs = candidates.get(key, set())
+        if len(refs) == 1:
+            matched.update(refs)
+        elif refs:
+            ambiguous.extend(codes)
+        else:
+            unmatched.extend(codes)
+    return frozenset(matched), tuple(unmatched), tuple(ambiguous)
+
+
 def display_code(work):
     """Match the original viewer's displayed catalogue-number preference."""
     raw = ""
@@ -188,6 +240,7 @@ class Catalogue:
         self.translated_search = [(title, normalise(value)) for title, value in self.translations.items()]
         self._indexes = None
         self._indexes_lock = Lock()
+        self._local_lock = Lock()
 
     def identity_indexes(self):
         """Build read-only lookup maps; SQLite row IDs are only temporary references."""
@@ -299,7 +352,7 @@ class Catalogue:
 
     def list_works(self, page=1, page_size=25, query="", year="", person_id="", code="",
                    actress="", actor="", director="", maker="", label="", series="", genre="",
-                   cast_mode="", order="desc", random_seed=0):
+                   cast_mode="", order="desc", random_seed=0, local_codes=None, only_local=False):
         if not 1 <= page <= 1_000_000 or not 1 <= page_size <= 200:
             raise ValueError("分页参数无效。")
         query = query.strip()
@@ -315,8 +368,17 @@ class Catalogue:
             raise ValueError("人数筛选无效。")
         if order not in ("asc", "desc") or not 0 <= random_seed <= 1_000_000_000:
             raise ValueError("排序参数无效。")
+        if only_local and local_codes is None:
+            raise ValueError("本地数据尚未扫描。")
         fingerprint, by_row, _, people = self.identity_indexes()
         conditions, values = [], []
+        local = None
+        if local_codes is not None:
+            with self._local_lock:
+                local = local_associations(str(self.index.resolve()), fingerprint[1], tuple(sorted(set(local_codes))))
+            if only_local:
+                conditions.append("w.id IN (SELECT value FROM json_each(?))")
+                values.append(json.dumps(sorted(local[0])))
         person = people.get(person_id) if person_id else None
         if person_id and not person:
             raise PersonNotFound()
@@ -399,11 +461,26 @@ class Catalogue:
         items = [None] * len(rows)
         for position, row in sorted(enumerate(rows), key=lambda item: item[1][1]):
             items[position] = self.work_from_row(row, fingerprint[0], by_row)
+            if local is not None:
+                items[position]["local"] = row[0] in local[0]
         if fingerprint != (db_fingerprint(self.source), db_fingerprint(self.index)):
             raise CatalogueError("数据正在更新，请稍后重试。")
         public_person = {key: value for key, value in person.items() if key != "name_norm"} if person else None
-        return {"items": items, "total": total, "catalogue_total": catalogue_total, "page": page,
-                "page_size": page_size, "years": years, "person": public_person}
+        result = {"items": items, "total": total, "catalogue_total": catalogue_total, "page": page,
+                  "page_size": page_size, "years": years, "person": public_person}
+        if local is not None:
+            result["local_summary"] = {"matched": len(local[0]), "unmatched": len(local[1]), "ambiguous": len(local[2])}
+        return result
+
+    def local_report(self, local_codes):
+        fingerprint = db_fingerprint(self.index)
+        with self._local_lock:
+            matched, unmatched, ambiguous = local_associations(
+                str(self.index.resolve()), fingerprint, tuple(sorted(set(local_codes)))
+            )
+        if fingerprint != db_fingerprint(self.index):
+            raise CatalogueError("数据正在更新，请稍后重试。")
+        return {"matched": len(matched), "unmatched": list(unmatched), "ambiguous": list(ambiguous)}
 
     def get_work(self, work_id):
         fingerprint, by_row, by_stable, _ = self.identity_indexes()
@@ -463,11 +540,40 @@ def make_handler(catalogue):
                 LOG.debug("Catalogue response client disconnected")
 
         def do_GET(self):
+            self.handle_request()
+
+        def do_POST(self):
+            request = urlsplit(self.path)
+            if request.path not in ("/api/avdanyu/works", "/api/avdanyu/local-report"):
+                self.respond(404, {"error": "接口不存在。"})
+                return
+            try:
+                length = int(self.headers.get("Content-Length", "0"))
+                if not 0 < length <= 16 * 1024 * 1024:
+                    raise ValueError("请求体大小无效")
+                body = json.loads(self.rfile.read(length))
+                codes = body.get("local_codes") if isinstance(body, dict) else None
+                if not isinstance(codes, list) or len(codes) > 200_000 or any(
+                    not isinstance(code, str) or not code.strip() or len(code) > 120 for code in codes
+                ):
+                    raise ValueError("本地番号格式无效")
+            except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                self.respond(400, {"error": "请求参数无效。"})
+                return
+            self.handle_request(tuple(codes))
+
+        def handle_request(self, local_codes=None):
             request = urlsplit(self.path)
             try:
+                if request.path == "/api/avdanyu/local-report" and local_codes is not None:
+                    self.respond(200, catalogue.local_report(local_codes))
+                    return
                 if request.path == "/api/avdanyu/works":
                     params = parse_qs(request.query)
                     first = lambda key, default="": params.get(key, [default])[0]
+                    local_filter = first("only_local")
+                    if local_filter not in ("", "0", "1"):
+                        raise ValueError("本地筛选参数无效。")
                     result = catalogue.list_works(
                         page=int(first("page", "1")), page_size=int(first("page_size", "25")),
                         query=first("q"), year=first("year"), person_id=first("person"),
@@ -475,6 +581,7 @@ def make_handler(catalogue):
                         director=first("director"), maker=first("maker"), label=first("label"),
                         series=first("series"), genre=first("genre"), cast_mode=first("cast"),
                         order=first("order", "desc"), random_seed=int(first("seed", "0")),
+                        local_codes=local_codes, only_local=local_filter == "1",
                     )
                     self.respond(200, result)
                     return
