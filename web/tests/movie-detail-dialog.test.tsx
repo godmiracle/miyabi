@@ -36,6 +36,7 @@ function render() {
   return {
     open: tree.props.value as (movie: MovieDetailTarget) => void,
     dialog: dialog.props,
+    content: dialog.props.children.props,
     targets: state.slots[0] as MovieDetailTarget[],
     back: dialog.props.children.props.children[1]?.props.children.props.onClick as (() => void) | undefined
   }
@@ -44,6 +45,10 @@ function render() {
 beforeEach(() => {
   state.slots = []
   state.playerOpen = false
+})
+
+test('movie details use the side drawer variant instead of a centered dialog', () => {
+  expect(render().content.variant).toBe('side')
 })
 
 test('recommendations push a distinct target and the back button restores the previous movie', () => {

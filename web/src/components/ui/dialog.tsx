@@ -42,6 +42,7 @@ const dialogContentVariants = cva(
       variant: {
         default:
           'top-1/2 left-1/2 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-4 text-sm text-popover-foreground ring-1 ring-foreground/10 sm:max-w-sm',
+        side: 'top-0 right-0 bottom-0 flex flex-col bg-popover p-0 text-sm text-popover-foreground',
         fullscreen: 'inset-0 flex flex-col bg-background p-0 text-sm text-foreground'
       }
     },

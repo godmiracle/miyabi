@@ -45,7 +45,7 @@
 .avd-miyabi-drawer {
   top: 0; right: 0; bottom: 0; left: auto;
   width: min(900px, 96vw); max-width: none; height: 100dvh;
-  transform: none; translate: none; border-left: 1px solid var(--border); border-radius: 0;
+  border-left: 1px solid var(--border); border-radius: 0;
   background: var(--popover); box-shadow: -12px 0 40px rgba(0, 0, 0, .35);
   animation: avd-slide-in .22s ease-out;
 }
