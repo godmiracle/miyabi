@@ -26,12 +26,8 @@ export function DiscoverMovieCard({
       <MovieCard
         movie={movie}
         state={hideState ? undefined : <MovieStateBadge movie={movie} />}
-        coverOverlay={
-          <>
-            <MovieRatingPill rating={movie.rating ?? 0} />
-            <MovieCoverCaption title={title} subtitle={movie.release_date} />
-          </>
-        }
+        coverOverlay={<MovieRatingPill rating={movie.rating ?? 0} />}
+        caption={<MovieCoverCaption title={title} subtitle={movie.release_date} />}
       />
     </MovieDetailTrigger>
   )

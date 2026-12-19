@@ -9,6 +9,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 from server import AmbiguousWork, Catalogue, CatalogueError, PersonNotFound, cover_url, display_code, make_handler, month_works, work_identity
 from export_snapshot import export_snapshot
@@ -335,6 +336,47 @@ class CatalogueTest(unittest.TestCase):
             server.shutdown()
             server.server_close()
             thread.join()
+
+
+class ClientDisconnectTest(unittest.TestCase):
+    def make_request(self, error=None, stage="body", database_error=None):
+        catalogue = Mock()
+        catalogue.list_works.return_value = {"items": []}
+        if database_error:
+            catalogue.list_works.side_effect = database_error
+        handler_type = make_handler(catalogue)
+        handler = handler_type.__new__(handler_type)
+        handler.path = "/api/avdanyu/works"
+        handler.close_connection = False
+        handler.send_response = Mock()
+        handler.send_header = Mock()
+        handler.end_headers = Mock()
+        handler.wfile = Mock()
+        if error:
+            (handler.end_headers if stage == "headers" else handler.wfile.write).side_effect = error
+        return handler
+
+    def test_disconnected_client_does_not_trigger_database_error_response(self):
+        for stage in ("headers", "body"):
+            for error_type in (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                with self.subTest(stage=stage, error=error_type.__name__):
+                    handler = self.make_request(error_type("client disconnected"), stage)
+                    with patch("server.LOG.exception") as log_error:
+                        handler.do_GET()
+                    handler.send_response.assert_called_once_with(200)
+                    log_error.assert_not_called()
+                    self.assertTrue(handler.close_connection)
+
+    def test_real_database_error_is_still_reported(self):
+        for disconnect in (None, BrokenPipeError("client disconnected")):
+            with self.subTest(disconnect=bool(disconnect)):
+                handler = self.make_request(disconnect, database_error=sqlite3.OperationalError("database failure"))
+                with patch("server.LOG.exception") as log_error:
+                    handler.do_GET()
+                handler.send_response.assert_called_once_with(503)
+                log_error.assert_called_once_with("Catalogue request failed")
+                if disconnect:
+                    self.assertTrue(handler.close_connection)
 
 
 if __name__ == "__main__":

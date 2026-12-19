@@ -6,21 +6,19 @@ import { StatListSkeleton } from '@/components/stat-list'
 export function MovieDetailSkeleton() {
   return (
     <div className="space-y-10">
-      <section className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-8">
-        <Skeleton className="aspect-3/2 w-full rounded-2xl" />
-        <div className="min-w-0 space-y-5 py-1">
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <Skeleton className="h-5 w-20 rounded-full" />
-              <Skeleton className="h-5 w-10 rounded-full" />
-              <Skeleton className="h-5 w-12 rounded-full" />
-              <Skeleton className="h-7 w-16 rounded-lg" />
-            </div>
-            <div className="space-y-1">
-              <Skeleton className="h-7 w-full sm:h-8" />
-              <Skeleton className="h-7 w-4/5 sm:h-8" />
-            </div>
-          </div>
+      <section className="space-y-4">
+        <div className="space-y-1">
+          <Skeleton className="h-7 w-full" />
+          <Skeleton className="h-7 w-4/5" />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Skeleton className="h-5 w-20 rounded-full" />
+          <Skeleton className="h-5 w-10 rounded-full" />
+          <Skeleton className="h-5 w-12 rounded-full" />
+          <Skeleton className="h-7 w-16 rounded-lg" />
+        </div>
+        <Skeleton className="mx-auto aspect-3/2 w-full max-w-[800px] rounded-xl" />
+        <div className="min-w-0 space-y-5">
           <StatListSkeleton />
           <div className="space-y-3">
             {['w-2/3', 'w-1/2', 'w-3/4', 'w-1/3'].map(width => (

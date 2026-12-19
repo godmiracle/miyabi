@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 
@@ -62,6 +62,32 @@ export function ThemeSync() {
       root.classList.remove('disable-transitions')
     }
   }, [theme, resolvedTheme])
+
+  return null
+}
+
+/** Keep the original viewer preference and all feature pages in the same theme. */
+export function ViewerThemeSync() {
+  const { theme, resolvedTheme, setTheme } = useTheme()
+  const [initialized, setInitialized] = useState(false)
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem('avd:tbl:theme-mode') ?? localStorage.getItem('avd:tbl:theme')
+      setTheme(saved === 'dark' || saved === 'system' ? saved : 'light')
+    } catch {
+      setTheme('light')
+    }
+    setInitialized(true)
+  }, [setTheme])
+
+  useEffect(() => {
+    if (!initialized) return
+    try {
+      localStorage.setItem('avd:tbl:theme-mode', theme)
+      localStorage.setItem('avd:tbl:theme', resolvedTheme)
+    } catch { /* Browser storage is optional. */ }
+  }, [initialized, theme, resolvedTheme])
 
   return null
 }

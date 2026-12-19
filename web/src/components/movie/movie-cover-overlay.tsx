@@ -1,8 +1,6 @@
 import { StarIcon } from 'lucide-react'
 import type { ReactNode } from 'react'
 
-import './movie-cover-overlay.css'
-
 /** Rating pill shown at the top-right of a cover; renders nothing for unrated. */
 export function MovieRatingPill({ rating }: { rating: number }) {
   if (!(rating > 0)) return null
@@ -14,8 +12,7 @@ export function MovieRatingPill({ rating }: { rating: number }) {
   )
 }
 
-/** Gradient caption at the bottom of a cover: title, an optional subtitle line,
- * plus a feature-specific slot. */
+/** Viewer-style caption beneath the cover. */
 export function MovieCoverCaption({
   title,
   subtitle,
@@ -26,11 +23,11 @@ export function MovieCoverCaption({
   children?: ReactNode
 }) {
   return (
-    <div className="movie-cover-caption pointer-events-none absolute inset-x-0 bottom-0 p-3 pt-8">
-      <div className="relative z-10">
-        <h3 className="truncate text-sm leading-5 font-semibold text-cover-foreground">{title}</h3>
+    <div className="pointer-events-none px-2.5 py-2">
+      <div>
+        <h3 className="line-clamp-2 text-[12.5px] leading-[1.4] font-semibold text-foreground">{title}</h3>
         {subtitle ? (
-          <p className="mt-0.5 truncate text-xs text-cover-muted-foreground">{subtitle}</p>
+          <p className="mt-1 truncate text-xs text-muted-foreground">{subtitle}</p>
         ) : null}
         {children}
       </div>

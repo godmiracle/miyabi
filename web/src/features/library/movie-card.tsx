@@ -71,23 +71,21 @@ export function LibraryMovieCardView({
                 {movie.finished ? <Badge variant="success">已看完</Badge> : null}
               </>
             }
-            coverOverlay={
-              <>
-                <MovieRatingPill rating={movie.rating} />
-                <MovieCoverCaption title={title} subtitle={actors || 'N/A'}>
-                  {progress !== undefined ? (
-                    <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-cover-track">
-                      <div
-                        className="h-full bg-success"
-                        style={{ width: `${Math.max(0, Math.min(100, progress))}%` }}
-                      />
-                    </div>
-                  ) : null}
-                </MovieCoverCaption>
-              </>
+            coverOverlay={<MovieRatingPill rating={movie.rating} />}
+            caption={
+              <MovieCoverCaption title={title} subtitle={actors || 'N/A'}>
+                {progress !== undefined ? (
+                  <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-border">
+                    <div
+                      className="h-full bg-success"
+                      style={{ width: `${Math.max(0, Math.min(100, progress))}%` }}
+                    />
+                  </div>
+                ) : null}
+              </MovieCoverCaption>
             }
           />
-          <span className="pointer-events-none absolute inset-0 grid place-items-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
+          <span className="pointer-events-none absolute inset-x-0 top-0 grid aspect-3/2 place-items-center opacity-0 transition-opacity group-hover:opacity-100 group-focus-visible:opacity-100">
             <span className="grid size-12 place-items-center rounded-full bg-cover-play text-cover-play-foreground">
               <PlayIcon className="size-6 fill-current" />
             </span>

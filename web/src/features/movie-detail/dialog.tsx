@@ -61,7 +61,7 @@ export function MovieDetailDialogProvider({ children }: PropsWithChildren) {
       >
         <DialogContent
           showCloseButton={true}
-          className="flex h-[min(56rem,calc(100dvh-2rem))] w-[calc(100%-2rem)] flex-col gap-0 overflow-hidden p-0 sm:max-w-6xl"
+          className="avd-miyabi-drawer flex flex-col gap-0 overflow-hidden p-0"
         >
           <DialogTitle className="sr-only">影片详情</DialogTitle>
           {movies.length > 1 ? (

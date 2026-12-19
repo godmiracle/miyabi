@@ -39,36 +39,34 @@ function DiscoverMovieActions({ movie }: { movie: DiscoverMovieDetail }) {
 
 export function MovieHero({ movie }: { movie: DiscoverMovieDetail | LibraryMovieDetail }) {
   return (
-    <section className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-8">
-      <div className="aspect-3/2 overflow-hidden rounded-2xl bg-muted ring-1 ring-foreground/10">
+    <section className="space-y-4" data-slot="movie-hero">
+      <div className="space-y-2 pr-10">
+        <h1 className="text-xl leading-snug font-bold tracking-normal">
+          {movie.origin_title || movie.title || movie.code}
+        </h1>
+        {movie.origin_title && movie.title && movie.title !== movie.origin_title ? (
+          <p className="text-base font-bold text-primary">{movie.title}</p>
+        ) : null}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge variant="outline" className="tabular-nums">{movie.code}</Badge>
+        {'library_id' in movie ? (
+          <>
+            <MovieQualityBadges movie={movie} variant="outline" />
+            <Badge variant={movie.scrape_status === 'done' ? 'library' : 'secondary'}>
+              {SCRAPE_STATUS_LABELS[movie.scrape_status]}
+            </Badge>
+            <PlayMovieButton libraryId={movie.library_id} />
+          </>
+        ) : (
+          <DiscoverMovieActions movie={movie} />
+        )}
+      </div>
+      <div data-slot="movie-hero-poster" className="mx-auto aspect-3/2 w-full max-w-[800px] overflow-hidden rounded-xl bg-muted ring-1 ring-foreground/10">
         <MovieCover source={movie.cover} loading="eager" width={960} blurredBackground />
       </div>
-
-      <div className="min-w-0 space-y-5 py-1">
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge variant="outline" className="tabular-nums">
-              {movie.code}
-            </Badge>
-            {'library_id' in movie ? (
-              <>
-                <MovieQualityBadges movie={movie} variant="outline" />
-                <Badge variant={movie.scrape_status === 'done' ? 'library' : 'secondary'}>
-                  {SCRAPE_STATUS_LABELS[movie.scrape_status]}
-                </Badge>
-                <PlayMovieButton libraryId={movie.library_id} />
-              </>
-            ) : (
-              <DiscoverMovieActions movie={movie} />
-            )}
-          </div>
-          <h1 className="text-xl leading-snug font-bold tracking-normal sm:text-2xl">
-            {movie.title || movie.code}
-          </h1>
-        </div>
-
+      <div className="min-w-0 space-y-5">
         <MovieStats movie={movie} />
-
         <MovieMetadata movie={movie} />
       </div>
     </section>

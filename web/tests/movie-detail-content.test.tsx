@@ -64,14 +64,14 @@ test.each([true, false])('metadata search links with authenticated=%s', authenti
   expect(html).toContain('Director')
 })
 
-test('saved library metadata renders without a catalogue lookup', () => {
+test.each(['', 'Original title'])('saved library metadata renders without a catalogue lookup (original: %s)', originTitle => {
   vi.mocked(useLibraryMovie, { partial: true }).mockReturnValue({
     data: {
       library_id: 42,
       id: '',
       code: 'ABP-123',
       title: 'Saved title',
-      origin_title: '',
+      origin_title: originTitle,
       cover: '',
       thumbnail: '',
       release_date: '2026-01-01',
@@ -113,6 +113,9 @@ test('saved library metadata renders without a catalogue lookup', () => {
   expect(vi.mocked(MovieMagnets).mock.calls[0]![0].code).toBe('ABP-123')
   expect(useRecordMovieView).not.toHaveBeenCalled()
   expect(html).toContain('Saved title')
+  if (originTitle) expect(html.indexOf(originTitle)).toBeLessThan(html.indexOf('Saved title'))
+  expect(html.indexOf('Saved title')).toBeLessThan(html.indexOf('data-slot="movie-hero-poster"'))
+  expect(html.indexOf('data-slot="movie-hero-poster"')).toBeLessThan(html.indexOf('data-slot="movie-metadata"'))
   expect(html).toContain('播放')
   expect(html).toContain('中文')
   expect(html).toContain('无码')

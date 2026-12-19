@@ -64,7 +64,7 @@ volumes:
 - 将 `source` 的示例路径换成绿联文件管理器中**实际存在的数据目录路径**，不要直接照搬 `/volume1`。
 - `18080` 是 NAS 访问端口；如已被占用，可修改左侧端口。数据服务默认以 `65534:65534` 读取目录；若出现权限错误，请改为有读取权限的 UID:GID 或调整目录权限。
 
-点击「立即部署」，等待两份镜像下载完成，并在 Docker 的「容器」页面确认 `miyabi` 和 `avdanyu` 均在运行。浏览器访问 `http://<NAS-IP>:18080`，输入设置的密码后进入「探索」。作品数据只读挂载；Miyabi 配置与图片缓存保存在 `miyabi-data` 数据卷中，数据服务不会单独暴露端口。界面名称可能随 UGOS Pro 版本不同，详见[绿联官方指南](https://support.ugnas.com/knowledgecenter/detail/article/zh-CN/411)。
+点击「立即部署」，等待两份镜像下载完成，并在 Docker 的「容器」页面确认 `miyabi` 和 `avdanyu` 均在运行。浏览器访问 `http://<NAS-IP>:18080`，输入密码后直接进入本地作品墙；其他功能从顶部「工具箱」进入。作品数据只读挂载；Miyabi 配置与图片缓存保存在 `miyabi-data` 数据卷中，数据服务不会单独暴露端口。界面名称可能随 UGOS Pro 版本不同，详见[绿联官方指南](https://support.ugnas.com/knowledgecenter/detail/article/zh-CN/411)。
 
 ### 3. 更新与数据说明
 

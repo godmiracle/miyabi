@@ -8,7 +8,7 @@ import { LibraryPlayerDialogProvider } from '@/features/library/player-dialog-la
 import { MovieDetailDialogProvider } from '@/features/movie-detail/dialog'
 import { resolveDiscoverSource } from '@/features/discover/local-search'
 import { isLoginPath } from '@/lib/redirect'
-import { ThemeSync } from '@/stores/theme'
+import { ThemeSync, ViewerThemeSync } from '@/stores/theme'
 
 export type RouterContext = { queryClient: QueryClient }
 
@@ -32,6 +32,7 @@ function RootLayout() {
   return (
     <>
       <ThemeSync />
+      <ViewerThemeSync />
       <AccessGate>
         <LibraryPlayerDialogProvider>
           <MovieDetailDialogProvider>

@@ -1,4 +1,4 @@
-/* Scoped to the local viewer: colours, grid and drawer follow avdanyu-viewer. */
+/* Shared viewer shell, catalogue and detail drawer. */
 .avd-viewer,
 .avd-drawer {
   --avd-bg: #eef1f4;
@@ -38,6 +38,16 @@
   background: var(--avd-bg);
   color: var(--avd-text);
   font: 14px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+}
+.avd-feature-page { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: auto; padding: 14px; }
+.avd-feature-page [data-slot='movie-grid'] { grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+.avd-feature-page [data-slot='card'] { box-shadow: var(--avd-shadow); }
+.avd-miyabi-drawer {
+  top: 0; right: 0; bottom: 0; left: auto;
+  width: min(900px, 96vw); max-width: none; height: 100dvh;
+  transform: none; translate: none; border-left: 1px solid var(--border); border-radius: 0;
+  background: var(--popover); box-shadow: -12px 0 40px rgba(0, 0, 0, .35);
+  animation: avd-slide-in .22s ease-out;
 }
 .avd-viewer *, .avd-drawer * { box-sizing: border-box; }
 .avd-viewer button, .avd-viewer input, .avd-viewer select,
@@ -159,4 +169,4 @@
   .avd-main { overflow-y: auto; }
   .avd-grid { min-height: 220px; flex: 1 0 220px; }
 }
-@media (prefers-reduced-motion: reduce) { .avd-drawer { animation: none; } .avd-card { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .avd-drawer, .avd-miyabi-drawer { animation: none; } .avd-card { transition: none; } }

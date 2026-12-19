@@ -221,6 +221,47 @@
   --scrollbar-thumb-hover: oklch(0.708 0 0 / 78%);
 }
 
+/* Match the viewer palette in feature pages and dialogs rendered in portals. */
+:root {
+  --background: #eef1f4;
+  --foreground: #1d2733;
+  --card: #fff;
+  --card-foreground: #1d2733;
+  --popover: #fff;
+  --popover-foreground: #1d2733;
+  --primary: #147ec2;
+  --primary-foreground: #fff;
+  --secondary: #f2f5f8;
+  --secondary-foreground: #1d2733;
+  --muted: #f2f5f8;
+  --muted-foreground: #5d6d7d;
+  --accent: #e4eff6;
+  --accent-foreground: #1d2733;
+  --border: #dde4ea;
+  --input: #c8d3dc;
+  --ring: #147ec2;
+}
+
+.dark {
+  --background: #12171c;
+  --foreground: #e7eef5;
+  --card: #202a33;
+  --card-foreground: #e7eef5;
+  --popover: #1a2129;
+  --popover-foreground: #e7eef5;
+  --primary: #40bcf4;
+  --primary-foreground: #12171c;
+  --secondary: #28343f;
+  --secondary-foreground: #e7eef5;
+  --muted: #28343f;
+  --muted-foreground: #a8b7c5;
+  --accent: #28343f;
+  --accent-foreground: #e7eef5;
+  --border: #3a4b59;
+  --input: #3a4b59;
+  --ring: #40bcf4;
+}
+
 @keyframes progress-indeterminate {
   from {
     transform: translateX(-100%);

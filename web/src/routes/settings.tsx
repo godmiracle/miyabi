@@ -37,10 +37,10 @@ function SettingsLayout() {
   return (
     <AppPage>
       <PageHeader title="设置" description="管理应用选项、存储源与元数据" />
-      <div className="flex flex-col gap-6 md:flex-row md:gap-8">
+      <div className="flex flex-col gap-6">
         <nav
           aria-label="设置导航"
-          className="no-scrollbar flex gap-1 overflow-x-auto md:w-44 md:shrink-0 md:flex-col"
+          className="no-scrollbar flex flex-wrap gap-1"
         >
           {SETTINGS_NAV.map(item => {
             const active =

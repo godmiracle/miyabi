@@ -7,10 +7,12 @@ import { Card } from '@/components/ui/card'
 export function MovieCard({
   movie,
   coverOverlay,
+  caption,
   state
 }: {
   movie: { code: string; cover?: string }
   coverOverlay?: ReactNode
+  caption?: ReactNode
   state?: ReactNode
 }) {
   return (
@@ -28,6 +30,7 @@ export function MovieCard({
         </div>
         {coverOverlay}
       </div>
+      {caption}
     </Card>
   )
 }

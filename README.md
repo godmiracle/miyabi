@@ -54,7 +54,7 @@ volumes:
 
 Replace `REPLACE_WITH_A_STRONG_PASSWORD` with a strong, unique password and change `source` to the actual existing NAS data directory. Do not share the configured password; escape `$` as `$$` in Compose. Change the left side of `18080:8080` if the NAS port is in use. If access is denied, ensure UID:GID `65534:65534` can read the directory, or set it to an authorized UID:GID.
 
-Deploy the project and confirm both containers are running. Open `http://<NAS-IP>:18080`, sign in, and select **Explore**. The catalogue directory is read-only; Miyabi settings and image cache persist in the `miyabi-data` volume. The data service is not exposed separately. UGOS interfaces vary by version; see the [UGREEN Compose guide](https://support.ugnas.com/knowledgecenter/detail/article/en-US/411).
+Deploy the project and confirm both containers are running. Open `http://<NAS-IP>:18080` and sign in to open the local catalogue. Other features remain available in the viewer's **Toolbox**. The catalogue directory is read-only; Miyabi settings and image cache persist in the `miyabi-data` volume. The data service is not exposed separately. UGOS interfaces vary by version; see the [UGREEN Compose guide](https://support.ugnas.com/knowledgecenter/detail/article/en-US/411).
 
 After a successful GitHub Actions build, pull both images and redeploy the project to update. Existing containers do not update automatically, and automatic catalogue updates are not implemented yet. For command-line deployment with `.env`, see the [detailed guide](README_AVDANYU.md). For an external connection, use a VPN or HTTPS reverse proxy and keep the access password enabled.
 

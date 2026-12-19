@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query'
+import { FilmIcon } from 'lucide-react'
 import { useEffect, useState, type FormEvent, type PropsWithChildren } from 'react'
 
 import {
@@ -49,8 +50,8 @@ export function AccessGate({ children }: PropsWithChildren) {
     <main className="flex min-h-dvh items-center justify-center bg-muted px-4 py-10">
       <Card className="w-full max-w-sm">
         <CardHeader className="text-center">
-          <img src="/logo.png" alt="Miyabi" className="mx-auto mb-2 size-16 rounded-2xl" />
-          <CardTitle>访问 Miyabi</CardTitle>
+          <FilmIcon aria-hidden="true" className="mx-auto mb-2 size-10 text-primary" />
+          <CardTitle>访问 avdanyu wiki</CardTitle>
           <CardDescription>请输入部署时配置的访问密码</CardDescription>
         </CardHeader>
         <CardContent>

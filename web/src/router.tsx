@@ -9,6 +9,7 @@ export const router = createRouter({
   context: { queryClient: appQueryClient },
   defaultPreload: 'intent',
   scrollRestoration: true,
+  scrollToTopSelectors: ['.avd-feature-page'],
   defaultErrorComponent: RouteErrorComponent,
   defaultNotFoundComponent: RouteNotFoundComponent
 })

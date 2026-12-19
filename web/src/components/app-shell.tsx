@@ -1,44 +1,18 @@
-import { useEffect, useState, type CSSProperties, type PropsWithChildren } from 'react'
-import { MonitorIcon, MoonIcon, SunIcon } from 'lucide-react'
+import { useEffect, useState, type PropsWithChildren } from 'react'
 
 import { javdbStatusLabel, useJavDBStatus } from '@/api/javdb'
-import { AppSidebar } from '@/components/app-sidebar'
-import { SearchDialog, SearchTrigger } from '@/components/app-search'
-import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
-import { Separator } from '@/components/ui/separator'
-import { SidebarInset, SidebarProvider, SidebarTrigger } from '@/components/ui/sidebar'
+import { SearchDialog } from '@/components/app-search'
 import { Toaster } from '@/components/ui/sonner'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { ViewerHeader } from '@/features/discover/viewer-header'
 import { usePlayMovie } from '@/features/library/player-dialog-lazy'
 import { TaskEventsProvider } from '@/features/tasks/task-events'
 import { TaskNotifications } from '@/features/tasks/task-notifications'
 import { useTheme } from '@/stores/theme'
 
-const THEME_CYCLE = ['light', 'dark', 'system'] as const
-const SIDEBAR_OPEN_KEY = 'miyabi-sidebar-open'
-
-function readSidebarOpen() {
-  try {
-    return localStorage.getItem(SIDEBAR_OPEN_KEY) !== 'false'
-  } catch {
-    return true
-  }
-}
-
 export function AppShell({ children }: PropsWithChildren) {
-  const [sidebarOpen, setSidebarOpen] = useState(readSidebarOpen)
   const [searchOpen, setSearchOpen] = useState(false)
   const playMovie = usePlayMovie()
-
-  function handleSidebarOpenChange(open: boolean) {
-    setSidebarOpen(open)
-    try {
-      localStorage.setItem(SIDEBAR_OPEN_KEY, String(open))
-    } catch {
-      return
-    }
-  }
+  const { resolvedTheme } = useTheme()
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -53,23 +27,10 @@ export function AppShell({ children }: PropsWithChildren) {
 
   return (
     <TaskEventsProvider>
-      <SidebarProvider
-        open={sidebarOpen}
-        onOpenChange={handleSidebarOpenChange}
-        className="flex-row"
-        style={{ '--sidebar-width': '272px' } as CSSProperties}
-      >
-        <div className="flex min-h-0 w-full flex-1">
-          <AppSidebar variant="inset" collapsible="icon" />
-          <SidebarInset className="peer-data-[variant=inset]:border">
-            <AppHeader onOpenSearch={() => setSearchOpen(true)} />
-            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden p-4">
-              {children}
-            </div>
-          </SidebarInset>
-        </div>
-      </SidebarProvider>
-
+      <div className="avd-viewer" data-avd-theme={resolvedTheme}>
+        <ViewerHeader stat={<JavDBStatus />} onOpenSearch={() => setSearchOpen(true)} />
+        <main className="avd-feature-page">{children}</main>
+      </div>
       <SearchDialog open={searchOpen} onOpenChange={setSearchOpen} onPlay={playMovie} />
       <Toaster position="top-right" closeButton duration={6000} />
       <TaskNotifications />
@@ -77,61 +38,7 @@ export function AppShell({ children }: PropsWithChildren) {
   )
 }
 
-function AppHeader({ onOpenSearch }: { onOpenSearch: () => void }) {
-  return (
-    <header className="sticky top-0 z-50 flex h-12 shrink-0 items-center gap-2 overflow-hidden rounded-t-[inherit] border-b bg-background/50 px-4 backdrop-blur-md lg:px-6">
-      <div className="flex shrink-0 items-center gap-1 lg:gap-2">
-        <SidebarTrigger className="-ml-1" />
-        <Separator
-          orientation="vertical"
-          className="mx-1 data-[orientation=vertical]:h-4 data-[orientation=vertical]:self-center lg:mx-2"
-        />
-        <SearchTrigger onOpen={onOpenSearch} />
-      </div>
-
-      <div className="flex min-w-0 flex-1 items-center" />
-
-      <div className="flex shrink-0 items-center gap-3">
-        <JavDBStatusBadge />
-        <ThemeSwitcher />
-      </div>
-    </header>
-  )
-}
-
-function JavDBStatusBadge() {
+function JavDBStatus() {
   const status = useJavDBStatus()
-  if (!status.data) return null
-
-  const variant = !status.data.configured
-    ? 'secondary'
-    : status.data.authenticated
-      ? 'success'
-      : 'destructive'
-  return <Badge variant={variant}>{javdbStatusLabel(status.data)}</Badge>
-}
-
-function ThemeSwitcher() {
-  const { theme, setTheme } = useTheme()
-  const nextTheme = THEME_CYCLE[(THEME_CYCLE.indexOf(theme) + 1) % THEME_CYCLE.length] ?? 'system'
-
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button
-            variant="outline"
-            size="icon-sm"
-            aria-label="切换主题"
-            onClick={() => setTheme(nextTheme)}
-          />
-        }
-      >
-        {theme === 'system' ? <MonitorIcon /> : theme === 'dark' ? <SunIcon /> : <MoonIcon />}
-      </TooltipTrigger>
-      <TooltipContent side="bottom" sideOffset={8}>
-        切换主题
-      </TooltipContent>
-    </Tooltip>
-  )
+  return status.data ? javdbStatusLabel(status.data) : null
 }

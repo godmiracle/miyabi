@@ -1,14 +1,13 @@
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { useQuery } from '@tanstack/react-query'
-import { Link } from '@tanstack/react-router'
-import { CheckIcon, CopyIcon, FilmIcon, MoonIcon, SearchIcon, SunIcon } from 'lucide-react'
+import { CheckIcon, CopyIcon, SearchIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 
 import { apiGet, describeApiError } from '@/api/client'
 import { MediaImage } from '@/components/media-image'
 import { LOCAL_FILTER_KEYS, type LocalDiscoverSearch, type LocalFilterKey } from '@/features/discover/local-search'
-
-import './local-viewer.css'
+import { ViewerHeader } from '@/features/discover/viewer-header'
+import { useTheme } from '@/stores/theme'
 
 type LocalPerson = {
   id: string
@@ -88,16 +87,8 @@ function emptyFilters(): Partial<LocalDiscoverSearch> {
   return Object.fromEntries(LOCAL_FILTER_KEYS.map(key => [key, undefined])) as Partial<LocalDiscoverSearch>
 }
 
-function readViewerTheme(): ViewerTheme {
-  try {
-    return localStorage.getItem('avd:tbl:theme') === 'dark' ? 'dark' : 'light'
-  } catch {
-    return 'light'
-  }
-}
-
 export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: LocalPageProps) {
-  const [theme, setTheme] = useState<ViewerTheme>(readViewerTheme)
+  const { resolvedTheme: theme } = useTheme()
   const [draft, setDraft] = useState<FilterDraft>(() => filterValues(search))
   const [composing, setComposing] = useState(false)
   const gridRef = useRef<HTMLDivElement>(null)
@@ -131,12 +122,6 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
   }, [draftFilters, committedFilters, composing, onSearchChange])
   useEffect(() => { if (gridRef.current) gridRef.current.scrollTop = 0 }, [filterKey, page])
 
-  function toggleTheme() {
-    const next = theme === 'light' ? 'dark' : 'light'
-    setTheme(next)
-    try { localStorage.setItem('avd:tbl:theme', next) } catch { /* Browser storage is optional. */ }
-  }
-
   function applyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const next = Object.fromEntries(LOCAL_FILTER_KEYS.map(key => [key, draft[key].trim() || undefined])) as Partial<LocalDiscoverSearch>
@@ -169,8 +154,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
 
   return (
     <div className="avd-viewer" data-avd-theme={theme}>
-      <header className="avd-header">
-        <div className="avd-logo"><FilmIcon size={17} aria-hidden="true" /><span>avdanyu</span>wiki</div>
+      <ViewerHeader stat={stat} onHome={clearFilters} onSwitchSource={onSwitchSource}>
         <select
           aria-label="收录年份"
           value={search.year ?? ''}
@@ -180,17 +164,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
           {search.year && !years.includes(search.year) ? <option value={search.year}>{search.year} 年</option> : null}
           {years.map(year => <option key={year} value={year}>{year} 年</option>)}
         </select>
-        <div className="avd-header-spacer" />
-        <div className="avd-header-group">
-          <button type="button" className="avd-button active" onClick={clearFilters}>全部</button>
-        </div>
-        <span className="avd-header-stat">{stat}</span>
-        <div className="avd-header-spacer" />
-        <Toolbox onSwitchSource={onSwitchSource} />
-        <button type="button" className="avd-button" onClick={toggleTheme} aria-label="切换明暗主题" title="切换明暗主题">
-          {theme === 'light' ? <MoonIcon size={15} /> : <SunIcon size={15} />}
-        </button>
-      </header>
+      </ViewerHeader>
 
       <main className="avd-main">
         <h1 className="avd-sr-only">本地作品查看器</h1>
@@ -287,24 +261,6 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
         onEntity={showEntity}
       />
     </div>
-  )
-}
-
-function Toolbox({ onSwitchSource }: { onSwitchSource: () => void }) {
-  return (
-    <details className="avd-toolbox">
-      <summary className="avd-button">工具箱 ▾</summary>
-      <div className="avd-toolbox-menu">
-        <Link to="/" search={{ library: true }}>媒体库</Link>
-        <Link to="/movies">影片</Link>
-        <Link to="/actors">演员</Link>
-        <Link to="/subscriptions">关注</Link>
-        <button type="button" onClick={onSwitchSource}>JavDB 探索</button>
-        <Link to="/search">搜索</Link>
-        <Link to="/history">观看历史</Link>
-        <Link to="/settings">设置</Link>
-      </div>
-    </details>
   )
 }
 

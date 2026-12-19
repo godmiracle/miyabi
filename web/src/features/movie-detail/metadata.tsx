@@ -19,7 +19,7 @@ export function MovieMetadata({ movie }: { movie: MovieMetadataValues }) {
   const canSearch = status.isSuccess && status.data.authenticated
 
   return (
-    <dl className="space-y-3 text-sm">
+    <dl data-slot="movie-metadata" className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm sm:grid-cols-2 lg:grid-cols-3">
       <EntityRow label={movieLabels.maker}>
         <EntityLink entity={movie.maker} />
       </EntityRow>
@@ -43,8 +43,8 @@ export function MovieMetadata({ movie }: { movie: MovieMetadataValues }) {
         <EntityLink entity={movie.director} />
       </EntityRow>
       {movie.tags.length > 0 ? (
-        <div className="flex items-start gap-4">
-          <dt className="shrink-0 text-muted-foreground">标签</dt>
+        <div className="flex min-w-0 flex-col gap-1">
+          <dt className="font-semibold text-primary">标签</dt>
           <dd className="flex min-w-0 flex-wrap gap-2">
             {movie.tags.map((tag, index) => (
               <Badge
@@ -85,8 +85,8 @@ function EntityLink({ entity, searchable }: { entity?: LibraryEntity; searchable
 
 function EntityRow({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="flex items-start gap-4">
-      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+    <div className="flex min-w-0 flex-col gap-1">
+      <dt className="font-semibold text-primary">{label}</dt>
       <dd className="flex min-w-0 flex-wrap gap-x-3 gap-y-1">{children}</dd>
     </div>
   )
