@@ -36,6 +36,7 @@ coverage.*
 web/tests/*
 !web/tests/setup.ts
 !web/tests/local-discover-search.test.ts
+!web/tests/auth-routing.test.tsx
 
 Dockerfile*
 README.md

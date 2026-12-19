@@ -10,7 +10,7 @@ import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
-from server import AmbiguousWork, Catalogue, CatalogueError, PersonNotFound, cover_url, display_code, make_handler, work_identity
+from server import AmbiguousWork, Catalogue, CatalogueError, PersonNotFound, cover_url, display_code, make_handler, month_works, work_identity
 from export_snapshot import export_snapshot
 
 
@@ -19,9 +19,10 @@ class CatalogueTest(unittest.TestCase):
     def setUpClass(cls):
         cls.data_dir = Path(tempfile.mkdtemp(prefix="miyabi-catalogue-test-"))
         works = [
-            {"title": "Original one", "makerCode": "ABC-001", "cover": "https://example.org/1.jpg",
+            {"title": "Original one", "makerCode": "ABC-001\nAdditional description", "cover": "https://example.org/1.jpg",
              "url": "https://example.org/posts/one", "releaseDate": "2025-02-01",
-             "actresses": {"text": "Example actor"}, "maleActors": {"text": "Another actor"}, "genres": ["Drama"]},
+             "actresses": {"text": "Example actor"}, "maleActors": {"text": "Another actor"},
+             "series": {"text": "Series One / Series Two"}, "genres": ["Drama"]},
             {"title": "Original two", "code": "118abc00002", "cover": "javascript:alert(1)",
              "url": "https://example.org/posts/two", "releaseDate": "2024-01-01", "genres": [{"name": "Action"}]},
         ]
@@ -29,12 +30,13 @@ class CatalogueTest(unittest.TestCase):
             conn.execute("CREATE TABLE months (month TEXT PRIMARY KEY, data TEXT NOT NULL)")
             conn.execute("INSERT INTO months VALUES (?, ?)", ("2025-02", json.dumps({"works": works})))
         with sqlite3.connect(cls.data_dir / "avdanyu-index.db") as conn:
-            conn.execute("CREATE TABLE works (id INTEGER PRIMARY KEY, month TEXT, ord INTEGER, work_key TEXT, title TEXT, date TEXT, delivery_date TEXT, search_text TEXT)")
+            conn.execute("CREATE TABLE works (id INTEGER PRIMARY KEY, month TEXT, ord INTEGER, work_key TEXT, title TEXT, date TEXT, delivery_date TEXT, search_text TEXT, cast_mask INTEGER)")
             conn.execute("CREATE TABLE work_codes (work_id INTEGER, code_token TEXT, code_key TEXT)")
             conn.execute("CREATE TABLE work_people (work_id INTEGER, role TEXT, name TEXT, name_norm TEXT)")
-            conn.executemany("INSERT INTO works VALUES (?, ?, ?, ?, ?, ?, ?, ?)", [
-                (1, "2025-02", 0, "code:abc001|Original one", "Original one", "2025-02-01", "", "abc-001 original one example actor"),
-                (2, "2025-02", 1, "code:abc002|Original two", "Original two", "2024-01-01", "", "abc-002 original two"),
+            conn.execute("CREATE TABLE work_entities (work_id INTEGER, type TEXT, name TEXT, name_norm TEXT)")
+            conn.executemany("INSERT INTO works VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
+                (1, "2025-02", 0, "code:abc001|Original one", "Original one", "2025-02-01", "", "abc-001 original one example actor", 1),
+                (2, "2025-02", 1, "code:abc002|Original two", "Original two", "2024-01-01", "", "abc-002 original two", 2),
             ])
             conn.executemany("INSERT INTO work_codes VALUES (?, ?, ?)", [(1, "abc-001", "abc1"), (2, "abc-002", "abc2")])
             conn.executemany("INSERT INTO work_people VALUES (?, ?, ?, ?)", [
@@ -42,6 +44,16 @@ class CatalogueTest(unittest.TestCase):
                 (1, "actress", "Example actor", "example actor"),
                 (1, "actor", "Another actor", "another actor"),
                 (2, "actor", "Example actor", "example actor"),
+            ])
+            conn.executemany("INSERT INTO work_entities VALUES (?, ?, ?, ?)", [
+                (1, "director", "Director One", "director one"),
+                (1, "maker", "Studio One", "studio one"),
+                (1, "label", "Label One", "label one"),
+                (1, "series", "Series One", "series one"),
+                (1, "series", "Series Two", "series two"),
+                (1, "genre", "Drama", "drama"),
+                (2, "maker", "Studio Two", "studio two"),
+                (2, "genre", "Action", "action"),
             ])
         (cls.data_dir / "translations.json").write_text(json.dumps({"Original one": "测试中文标题"}), encoding="utf-8")
         cls.catalogue = Catalogue(cls.data_dir)
@@ -121,7 +133,7 @@ class CatalogueTest(unittest.TestCase):
         remaining = Path(tempfile.mkdtemp(prefix="miyabi-remaining-test-"))
         shutil.copyfile(parent / "avdanyu.db", remaining / "avdanyu.db")
         with sqlite3.connect(parent / "avdanyu-index.db") as source, sqlite3.connect(remaining / "avdanyu-index.db") as index:
-            for table in ("works", "work_codes", "work_people"):
+            for table in ("works", "work_codes", "work_people", "work_entities"):
                 definition = source.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)).fetchone()[0]
                 index.execute(definition)
                 column = "id" if table == "works" else "work_id"
@@ -175,13 +187,80 @@ class CatalogueTest(unittest.TestCase):
     def test_search_code_actor_and_translation(self):
         for query in ("abc-001", "ABC001", "abc00001", "Example actor", "中文标题"):
             self.assertEqual(self.catalogue.list_works(query=query)["total"], 1)
+        self.assertEqual(self.catalogue.list_works(query="=Another actor")["total"], 1)
+        self.assertEqual(self.catalogue.list_works(query="=Example actor")["total"], 2)
+        self.assertEqual(self.catalogue.get_work(1)["maker_code"], "ABC-001")
+        self.assertEqual(self.catalogue.list_works(code="ABC-001\nAdditional description")["total"], 1)
         self.assertEqual(self.catalogue.list_works(query="%")['total'], 0)
         self.assertEqual(self.catalogue.list_works(query="_ ")["total"], 0)
+
+    def test_viewer_filters_and_literal_search(self):
+        first = self.catalogue.get_work(1)["id"]
+        for params in (
+            {"code": "abc00001"}, {"actress": "Example actor"}, {"actress": "=Example actor"},
+            {"actress": "=Example"}, {"actor": "Another"}, {"director": "Director"},
+            {"maker": "studio one"}, {"label": "label"}, {"series": "series"},
+            {"genre": "drama"}, {"cast_mode": "1v1"},
+            {"code": "ABC-001", "maker": "Studio", "genre": "Drama"},
+        ):
+            result = self.catalogue.list_works(**params)
+            if params == {"actress": "=Example"}:
+                self.assertEqual(result["total"], 0)
+            else:
+                self.assertEqual([work["id"] for work in result["items"]], [first], params)
+        self.assertEqual(self.catalogue.list_works(maker="%")["total"], 0)
+        self.assertEqual(self.catalogue.list_works(code="ABC")["total"], 2)
+        series = [item["name"] for item in self.catalogue.get_work(1)["entities"] if item["type"] == "series"]
+        self.assertEqual(series, ["Series One", "Series Two"])
+        for name in series:
+            self.assertEqual(self.catalogue.list_works(series="=" + name)["total"], 1)
+        self.assertEqual(self.catalogue.list_works(code="abc-001", genre="Action")["total"], 0)
+
+    def test_viewer_sort_and_page_size(self):
+        asc = self.catalogue.list_works(order="asc")
+        self.assertEqual(asc["items"][0]["id"], self.catalogue.get_work(2)["id"])
+        random_page = self.catalogue.list_works(random_seed=123, page_size=1)
+        self.assertEqual(random_page["items"], self.catalogue.list_works(random_seed=123, page_size=1)["items"])
+        orders = {tuple(item["id"] for item in self.catalogue.list_works(random_seed=seed)["items"])
+                  for seed in range(1, 12)}
+        self.assertGreater(len(orders), 1)
+        self.assertEqual(self.catalogue.list_works(page_size=200)["page_size"], 200)
+        self.assertEqual(self.catalogue.list_works(genre="Action")["catalogue_total"], 2)
+        for params in ({"cast_mode": "invalid"}, {"order": "drop table"}, {"random_seed": -1}, {"maker": "x" * 201}):
+            with self.assertRaises(ValueError):
+                self.catalogue.list_works(**params)
+
+    def test_interleaved_months_are_hydrated_once_without_reordering(self):
+        parent = Path(tempfile.mkdtemp(prefix="miyabi-month-groups-"))
+        with sqlite3.connect(parent / "avdanyu.db") as source, sqlite3.connect(parent / "avdanyu-index.db") as index:
+            source.execute("CREATE TABLE months (month TEXT PRIMARY KEY, data TEXT NOT NULL)")
+            index.execute("CREATE TABLE works (id INTEGER PRIMARY KEY, month TEXT, ord INTEGER, work_key TEXT, title TEXT, date TEXT, delivery_date TEXT, search_text TEXT, cast_mask INTEGER)")
+            index.execute("CREATE TABLE work_codes (work_id INTEGER, code_token TEXT, code_key TEXT)")
+            index.execute("CREATE TABLE work_people (work_id INTEGER, role TEXT, name TEXT, name_norm TEXT)")
+            index.execute("CREATE TABLE work_entities (work_id INTEGER, type TEXT, name TEXT, name_norm TEXT)")
+            for month_number in range(1, 11):
+                month = f"2025-{month_number:02d}"
+                works = []
+                for ordinal in range(2):
+                    work_id = month_number + ordinal * 10
+                    code = f"TST-{work_id:03d}"
+                    works.append({"title": f"Work {work_id}", "code": code, "url": f"https://example.org/work/{work_id}"})
+                    index.execute("INSERT INTO works VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", (
+                        work_id, month, ordinal, f"key-{work_id}", f"Work {work_id}",
+                        f"2025-12-{32 - work_id:02d}", "", "", 0,
+                    ))
+                source.execute("INSERT INTO months VALUES (?, ?)", (month, json.dumps({"works": works})))
+        catalogue = Catalogue(parent)
+        catalogue.identity_indexes()
+        month_works.cache_clear()
+        result = catalogue.list_works(page_size=20)
+        self.assertEqual([item["code"] for item in result["items"]], [f"TST-{number:03d}" for number in range(1, 21)])
+        self.assertEqual(month_works.cache_info().misses, 10)
 
     def test_year_and_invalid_input(self):
         self.assertEqual(self.catalogue.list_works(year="2025")["total"], 2)
         self.assertEqual(self.catalogue.list_works(year="2023")["total"], 0)
-        for params in ({"page": 0}, {"page_size": 101}, {"year": "2025 OR 1=1"}):
+        for params in ({"page": 0}, {"page_size": 201}, {"year": "2025 OR 1=1"}):
             with self.assertRaises(ValueError):
                 self.catalogue.list_works(**params)
 
@@ -245,7 +324,10 @@ class CatalogueTest(unittest.TestCase):
                 self.assertEqual(json.load(response)["item"]["id"], stable_work["id"])
             with urllib.request.urlopen(base + "/api/avdanyu/works?person=" + stable_work["people"][0]["id"]) as response:
                 self.assertEqual(json.load(response)["total"], 1)
-            for path, status in (("/api/avdanyu/works/999", 404), ("/api/avdanyu/works/99999999999999999999", 404), ("/api/avdanyu/works?page=0", 400), ("/api/avdanyu/works?person=bad", 400), ("/api/avdanyu/works?person=p1_" + "0" * 64, 404), ("/other", 404)):
+            with urllib.request.urlopen(base + "/api/avdanyu/works?code=ABC-001&genre=Drama&cast=1v1&page_size=200") as response:
+                result = json.load(response)
+                self.assertEqual((result["total"], result["page_size"]), (1, 200))
+            for path, status in (("/api/avdanyu/works/999", 404), ("/api/avdanyu/works/99999999999999999999", 404), ("/api/avdanyu/works?page=0", 400), ("/api/avdanyu/works?cast=bad", 400), ("/api/avdanyu/works?person=bad", 400), ("/api/avdanyu/works?person=p1_" + "0" * 64, 404), ("/other", 404)):
                 with self.assertRaises(urllib.error.HTTPError) as error:
                     urllib.request.urlopen(base + path)
                 self.assertEqual(error.exception.code, status)

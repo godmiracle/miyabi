@@ -84,7 +84,7 @@ test('an authenticated visit to login returns to a safe internal target', async 
   assert.equal(router.state.location.searchStr, '?page=2')
 })
 
-test('an external login redirect falls back to home', async () => {
+test('an external login redirect falls back to the local viewer', async () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const fetch = authFetch(granted)
   vi.stubGlobal('fetch', fetch)
@@ -92,5 +92,28 @@ test('an external login redirect falls back to home', async () => {
 
   await router.navigate({ to: '/login', search: { redirect: '//evil.example' } })
 
+  assert.equal(router.state.location.pathname, '/discover')
+  assert.equal(router.state.location.search.source, 'local')
+})
+
+test('the previous library remains accessible from the toolbox', async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.stubGlobal('fetch', authFetch(granted))
+  const router = routerFor(queryClient)
+
+  await router.navigate({ to: '/', search: { library: true } })
+
   assert.equal(router.state.location.pathname, '/')
+  assert.equal(router.state.location.search.library, true)
+})
+
+test('the default entry redirects to the local viewer', async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.stubGlobal('fetch', authFetch(granted))
+  const router = routerFor(queryClient)
+
+  await router.navigate({ to: '/' })
+
+  assert.equal(router.state.location.pathname, '/discover')
+  assert.equal(router.state.location.search.source, 'local')
 })

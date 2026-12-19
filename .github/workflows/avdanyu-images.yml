@@ -47,6 +47,24 @@ jobs:
           cache-from: type=gha,scope=avdanyu-miyabi-amd64
           cache-to: type=gha,scope=avdanyu-miyabi-amd64,mode=max
 
+      - name: Export UI for browser verification
+        if: github.ref == 'refs/heads/feat/avdanyu-display'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          target: web-export
+          outputs: type=local,dest=${{ runner.temp }}/avdanyu-web
+          cache-from: type=gha,scope=avdanyu-miyabi-amd64
+
+      - name: Save UI for browser verification
+        if: github.ref == 'refs/heads/feat/avdanyu-display'
+        uses: actions/upload-artifact@v4
+        with:
+          name: avdanyu-web-${{ github.sha }}
+          path: ${{ runner.temp }}/avdanyu-web/dist
+          retention-days: 1
+          if-no-files-found: error
+
       - name: Build catalogue image
         uses: docker/build-push-action@v6
         with:

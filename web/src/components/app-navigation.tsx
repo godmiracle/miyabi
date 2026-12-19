@@ -51,16 +51,13 @@ export function AppNavigation() {
       {APP_NAV_ITEMS.map(item => (
         <SidebarMenuItem key={item.to}>
           <SidebarMenuButton
-            render={
-              <Link
-                to={item.to}
-                activeOptions={{ exact: item.to === '/', includeSearch: false }}
-                // The router's active state drives both aria-current and the
-                // sidebar's data-active styling, so it is the single source of truth.
-                activeProps={{ 'data-active': '' }}
-                onClick={() => setOpenMobile(false)}
-              />
-            }
+            render={item.to === '/' ? (
+              <Link to="/" search={{ library: true }} activeOptions={{ exact: true, includeSearch: true }}
+                activeProps={{ 'data-active': '' }} onClick={() => setOpenMobile(false)} />
+            ) : (
+              <Link to={item.to} activeOptions={{ includeSearch: false }}
+                activeProps={{ 'data-active': '' }} onClick={() => setOpenMobile(false)} />
+            )}
             tooltip={item.label}
           >
             <item.icon aria-hidden="true" />

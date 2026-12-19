@@ -10,7 +10,11 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --store-dir /pnpm/store
 
 COPY web/ ./
-RUN pnpm exec vitest run tests/local-discover-search.test.ts && pnpm build
+RUN pnpm exec vitest run tests/local-discover-search.test.ts tests/auth-routing.test.tsx && pnpm build
+
+# The feature-branch workflow can export the already-tested UI for inspection.
+FROM scratch AS web-export
+COPY --from=web-builder /build/web/dist /dist
 
 FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS server-builder
 

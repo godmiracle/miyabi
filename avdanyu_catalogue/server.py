@@ -19,6 +19,16 @@ from urllib.parse import parse_qs, urlsplit
 
 
 LOG = logging.getLogger("avdanyu_catalogue")
+CAST_MODES = {"1v1": 1, "1vN": 2, "Nv1": 4, "NvN": 8, "femaleOnly": 16, "pov": 32}
+RELATION_FILTERS = {
+    "actress": ("work_people", "role", "actress"),
+    "actor": ("work_people", "role", "actor"),
+    "director": ("work_entities", "type", "director"),
+    "maker": ("work_entities", "type", "maker"),
+    "label": ("work_entities", "type", "label"),
+    "series": ("work_entities", "type", "series"),
+    "genre": ("work_entities", "type", "genre"),
+}
 
 
 class CatalogueError(Exception):
@@ -35,6 +45,10 @@ class AmbiguousWork(Exception):
 
 def normalise(value):
     return unicodedata.normalize("NFKC", str(value or "")).lower().strip()
+
+
+def like_value(value):
+    return normalise(value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def code_key(value):
@@ -81,6 +95,11 @@ def text(value):
     if isinstance(value, dict):
         value = value.get("text", "")
     return value.strip() if isinstance(value, str) else ""
+
+
+def clean_code(value):
+    value = text(value)
+    return value.splitlines()[0].strip() if value else ""
 
 
 def cover_url(value):
@@ -236,7 +255,7 @@ class Catalogue:
             self._indexes = (fingerprint, by_row, by_stable, people)
             return self._indexes
 
-    def work_from_row(self, row, fingerprint, by_row, people=None):
+    def work_from_row(self, row, fingerprint, by_row, people=None, entities=None):
         work_id, month, ordinal = row
         if work_id not in by_row:
             raise CatalogueError("数据正在更新，请稍后重试。")
@@ -259,7 +278,12 @@ class Catalogue:
             "original_title": original_title,
             "cover": cover_url(work.get("cover")),
             "date": text(work.get("releaseDate")) or text(work.get("date")),
+            "published_date": text(work.get("date")),
+            "release_date": text(work.get("releaseDate")),
             "delivery_date": text(work.get("deliveryDate")),
+            "delivery_code": clean_code(work.get("deliveryCode")),
+            "maker_code": clean_code(work.get("makerCode")),
+            "raw_code": clean_code(work.get("code")),
             "duration": text(work.get("duration")),
             "actresses": text(work.get("actresses")),
             "actors": text(work.get("maleActors")),
@@ -270,18 +294,27 @@ class Catalogue:
             "genres": [item for item in genres if item],
             "source_url": cover_url(work.get("url")),
             "people": people or [],
+            "entities": entities or [],
         }
 
-    def list_works(self, page=1, page_size=36, query="", year="", person_id=""):
-        if not 1 <= page <= 1_000_000 or not 1 <= page_size <= 100:
+    def list_works(self, page=1, page_size=25, query="", year="", person_id="", code="",
+                   actress="", actor="", director="", maker="", label="", series="", genre="",
+                   cast_mode="", order="desc", random_seed=0):
+        if not 1 <= page <= 1_000_000 or not 1 <= page_size <= 200:
             raise ValueError("分页参数无效。")
         query = query.strip()
-        if len(query) > 200:
+        filters = {"actress": actress, "actor": actor, "director": director, "maker": maker,
+                   "label": label, "series": series, "genre": genre}
+        if any(len(value) > 200 for value in (query, code, *filters.values())):
             raise ValueError("搜索内容过长。")
         if year and not re.fullmatch(r"[0-9]{4}", year):
             raise ValueError("年份格式无效。")
         if person_id and not re.fullmatch(r"p1_[0-9a-f]{64}", person_id):
             raise ValueError("演员标识无效。")
+        if cast_mode and cast_mode not in CAST_MODES:
+            raise ValueError("人数筛选无效。")
+        if order not in ("asc", "desc") or not 0 <= random_seed <= 1_000_000_000:
+            raise ValueError("排序参数无效。")
         fingerprint, by_row, _, people = self.identity_indexes()
         conditions, values = [], []
         person = people.get(person_id) if person_id else None
@@ -293,11 +326,18 @@ class Catalogue:
         if year:
             conditions.append("w.month >= ? AND w.month < ?")
             values.extend((f"{year}-01", f"{int(year) + 1:04d}-01"))
-        for term in query.split():
+        terms = [query] if query.startswith("=") else query.split()
+        for term in terms:
+            if term.startswith("="):
+                target = normalise(term.lstrip("="))
+                if target:
+                    conditions.append("w.id IN (SELECT work_id FROM work_people WHERE name_norm = ?)")
+                    values.append(target)
+                continue
             normal = normalise(term)
             if not normal:
                 continue
-            escaped = normal.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            escaped = like_value(normal)
             translated_titles = [title for title, translated in self.translated_search if normal in translated]
             alternatives = ["w.search_text LIKE ? ESCAPE '\\'", "w.title IN (SELECT value FROM json_each(?))"]
             values.extend((f"%{escaped}%", json.dumps(translated_titles, ensure_ascii=False)))
@@ -305,23 +345,65 @@ class Catalogue:
                 alternatives.append("w.id IN (SELECT work_id FROM work_codes WHERE code_key = ?)")
                 values.append(code_key(normal))
             conditions.append("(" + " OR ".join(alternatives) + ")")
+        if code.strip():
+            normal_code = code_key(clean_code(code))
+            if not normal_code:
+                conditions.append("0")
+            elif re.search(r"[a-z]", normal_code) and re.search(r"\d", normal_code):
+                conditions.append("w.id IN (SELECT work_id FROM work_codes WHERE code_key = ?)")
+                values.append(normal_code)
+            else:
+                conditions.append("w.id IN (SELECT work_id FROM work_codes WHERE code_key LIKE ? ESCAPE '\\')")
+                values.append(f"%{like_value(normal_code)}%")
+        for key, raw in filters.items():
+            table, kind, expected = RELATION_FILTERS[key]
+            # An exact name can contain spaces; match it as a single value.
+            terms = [raw.strip()] if raw.strip().startswith("=") else raw.split()
+            for term in terms:
+                exact = term.startswith("=")
+                target = term.lstrip("=") if exact else term
+                if not target:
+                    continue
+                comparator = "= ?" if exact else "LIKE ? ESCAPE '\\'"
+                conditions.append(f"w.id IN (SELECT work_id FROM {table} WHERE {kind} = ? AND name_norm {comparator})")
+                values.extend((expected, normalise(target) if exact else f"%{like_value(target)}%"))
+        if cast_mode:
+            conditions.append("(w.cast_mask & ?) != 0")
+            values.append(CAST_MODES[cast_mode])
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
         with closing(read_only_connection(self.index)) as conn:
             total = conn.execute(f"SELECT count(*) FROM works w{where}", values).fetchone()[0]
+            catalogue_total = conn.execute("SELECT count(*) FROM works").fetchone()[0] if conditions else total
+            if random_seed:
+                ordering = "((w.id * ? + ?) % 2147483647) ASC, w.id ASC"
+                multiplier = (random_seed * 1103515245 + 12345) % 2147483647 or 1
+                offset = (random_seed * 1664525 + 1013904223) % 2147483647
+                sort_values = [multiplier, offset]
+            else:
+                direction = "ASC" if order == "asc" else "DESC"
+                date = "COALESCE(NULLIF(w.date, ''), NULLIF(w.delivery_date, ''), '')"
+                empty_last = f"CASE WHEN {date} = '' THEN 1 ELSE 0 END, " if order == "asc" else ""
+                ordering = f"{empty_last}{date} {direction}, w.id {direction}"
+                sort_values = []
             rows = conn.execute(
                 f"SELECT w.id, w.month, w.ord FROM works w{where} "
-                "ORDER BY COALESCE(NULLIF(w.date, ''), NULLIF(w.delivery_date, ''), '') DESC, w.id DESC "
+                f"ORDER BY {ordering} "
                 "LIMIT ? OFFSET ?",
-                [*values, page_size, (page - 1) * page_size],
+                [*values, *sort_values, page_size, (page - 1) * page_size],
             ).fetchall()
             years = [row[0] for row in conn.execute(
                 "SELECT DISTINCT substr(month, 1, 4) FROM works WHERE length(month) = 7 ORDER BY 1 DESC"
             )]
-        items = [self.work_from_row(row, fingerprint[0], by_row) for row in rows]
+        # Random pages may span hundreds of months. Hydrate each month together,
+        # then restore the requested order so the small month cache is effective.
+        items = [None] * len(rows)
+        for position, row in sorted(enumerate(rows), key=lambda item: item[1][1]):
+            items[position] = self.work_from_row(row, fingerprint[0], by_row)
         if fingerprint != (db_fingerprint(self.source), db_fingerprint(self.index)):
             raise CatalogueError("数据正在更新，请稍后重试。")
         public_person = {key: value for key, value in person.items() if key != "name_norm"} if person else None
-        return {"items": items, "total": total, "page": page, "page_size": page_size, "years": years, "person": public_person}
+        return {"items": items, "total": total, "catalogue_total": catalogue_total, "page": page,
+                "page_size": page_size, "years": years, "person": public_person}
 
     def get_work(self, work_id):
         fingerprint, by_row, by_stable, _ = self.identity_indexes()
@@ -336,6 +418,9 @@ class Catalogue:
             person_rows = conn.execute(
                 "SELECT role, name, name_norm FROM work_people WHERE work_id = ? ORDER BY rowid", (work_id,)
             ).fetchall() if row else []
+            entity_rows = conn.execute(
+                "SELECT type, name, name_norm FROM work_entities WHERE work_id = ? ORDER BY rowid", (work_id,)
+            ).fetchall() if row else []
         if row is None:
             return None
         seen, people = set(), []
@@ -344,7 +429,13 @@ class Catalogue:
                 continue
             seen.add((role, name_norm))
             people.append({"id": stable_id("p1_", role + "\0" + name_norm), "name": name, "role": role})
-        work = self.work_from_row(row, fingerprint[0], by_row, people)
+        seen_entities, entities = set(), []
+        for kind, name, name_norm in entity_rows:
+            if kind not in ("director", "maker", "label", "series", "genre") or not name or not name_norm or (kind, name_norm) in seen_entities:
+                continue
+            seen_entities.add((kind, name_norm))
+            entities.append({"type": kind, "name": name})
+        work = self.work_from_row(row, fingerprint[0], by_row, people, entities)
         if fingerprint != (db_fingerprint(self.source), db_fingerprint(self.index)):
             raise CatalogueError("数据正在更新，请稍后重试。")
         return work
@@ -372,8 +463,12 @@ def make_handler(catalogue):
                     params = parse_qs(request.query)
                     first = lambda key, default="": params.get(key, [default])[0]
                     result = catalogue.list_works(
-                        page=int(first("page", "1")), page_size=int(first("page_size", "36")),
+                        page=int(first("page", "1")), page_size=int(first("page_size", "25")),
                         query=first("q"), year=first("year"), person_id=first("person"),
+                        code=first("code"), actress=first("actress"), actor=first("actor"),
+                        director=first("director"), maker=first("maker"), label=first("label"),
+                        series=first("series"), genre=first("genre"), cast_mode=first("cast"),
+                        order=first("order", "desc"), random_seed=int(first("seed", "0")),
                     )
                     self.respond(200, result)
                     return

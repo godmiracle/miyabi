@@ -1,4 +1,4 @@
-import { createRootRouteWithContext, Outlet, redirect } from '@tanstack/react-router'
+import { createRootRouteWithContext, Outlet, redirect, useRouterState } from '@tanstack/react-router'
 import type { QueryClient } from '@tanstack/react-query'
 
 import { accessGateConfigOptions, isAccessGateGranted } from '@/api/auth'
@@ -6,6 +6,7 @@ import { AppShell } from '@/components/app-shell'
 import { AccessGate } from '@/features/access-gate/access-gate'
 import { LibraryPlayerDialogProvider } from '@/features/library/player-dialog-lazy'
 import { MovieDetailDialogProvider } from '@/features/movie-detail/dialog'
+import { resolveDiscoverSource } from '@/features/discover/local-search'
 import { isLoginPath } from '@/lib/redirect'
 import { ThemeSync } from '@/stores/theme'
 
@@ -25,15 +26,16 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 })
 
 function RootLayout() {
+  const localViewer = useRouterState({
+    select: state => state.location.pathname === '/discover' && resolveDiscoverSource(state.location.search) === 'local'
+  })
   return (
     <>
       <ThemeSync />
       <AccessGate>
         <LibraryPlayerDialogProvider>
           <MovieDetailDialogProvider>
-            <AppShell>
-              <Outlet />
-            </AppShell>
+            {localViewer ? <Outlet /> : <AppShell><Outlet /></AppShell>}
           </MovieDetailDialogProvider>
         </LibraryPlayerDialogProvider>
       </AccessGate>

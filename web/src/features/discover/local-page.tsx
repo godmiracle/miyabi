@@ -1,23 +1,24 @@
+import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
 import { useQuery } from '@tanstack/react-query'
-import { ArrowLeftIcon, ExternalLinkIcon, SearchIcon } from 'lucide-react'
-import { useEffect, useState, type FormEvent } from 'react'
+import { Link } from '@tanstack/react-router'
+import { CheckIcon, CopyIcon, FilmIcon, MoonIcon, SearchIcon, SunIcon } from 'lucide-react'
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 
 import { apiGet, describeApiError } from '@/api/client'
-import { AppPage } from '@/components/app-page'
-import { EmptyState } from '@/components/empty-state'
-import { ErrorState } from '@/components/error-state'
-import { ListPagination } from '@/components/list-pagination'
-import { MovieCard, MovieCoverCaption, MovieGridLayout, MovieGridSkeleton } from '@/components/movie'
-import { MovieCover } from '@/components/movie/movie-cover'
-import { PageHeader } from '@/components/page-header'
-import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import type { LocalDiscoverSearch } from '@/features/discover/local-search'
+import { MediaImage } from '@/components/media-image'
+import { LOCAL_FILTER_KEYS, type LocalDiscoverSearch, type LocalFilterKey } from '@/features/discover/local-search'
+
+import './local-viewer.css'
 
 type LocalPerson = {
   id: string
   name: string
   role: 'actress' | 'actor'
+}
+
+type LocalEntity = {
+  type: 'director' | 'maker' | 'label' | 'series' | 'genre'
+  name: string
 }
 
 type LocalWork = {
@@ -27,7 +28,12 @@ type LocalWork = {
   original_title: string
   cover: string
   date: string
+  published_date: string
+  release_date: string
   delivery_date: string
+  delivery_code: string
+  maker_code: string
+  raw_code: string
   duration: string
   actresses: string
   actors: string
@@ -38,235 +44,499 @@ type LocalWork = {
   genres: string[]
   source_url: string
   people: LocalPerson[]
+  entities: LocalEntity[]
 }
 
 type LocalWorkPage = {
   items: LocalWork[]
   total: number
+  catalogue_total: number
   page: number
   page_size: number
   years: string[]
   person: LocalPerson | null
 }
 
+type SearchChange = (next: Partial<LocalDiscoverSearch>, options?: { replace?: boolean }) => void
+
 type LocalPageProps = {
   search: LocalDiscoverSearch
   onSwitchSource: () => void
-  onSearchChange: (next: Partial<LocalDiscoverSearch>, resetScroll?: boolean) => void
+  onSearchChange: SearchChange
 }
 
-const PAGE_SIZE = 36
+type FilterDraft = Record<LocalFilterKey, string>
+type ViewerTheme = 'light' | 'dark'
 
-export function LocalDiscoverPage(props: LocalPageProps) {
-  if (props.search.work) {
-    return (
-      <LocalWorkDetail
-        workId={props.search.work}
-        onBack={() => props.onSearchChange({ work: undefined }, true)}
-        onPerson={person => props.onSearchChange({
-          work: undefined, person: person.id, q: undefined, year: undefined, page: undefined
-        }, true)}
-      />
-    )
+const FILTER_FIELDS: { key: LocalFilterKey; label: string; style?: string; title?: string }[] = [
+  { key: 'q', label: '全局搜索', style: 'wide', title: '搜索标题、译名、番号、演员及其他资料' },
+  { key: 'code', label: '品番' },
+  { key: 'director', label: '監督' },
+  { key: 'actress', label: '出演者 (=精准)', style: 'person', title: '以 = 开头进行姓名精确匹配' },
+  { key: 'actor', label: '男優 (=精准)', style: 'person', title: '以 = 开头进行姓名精确匹配' },
+  { key: 'maker', label: '片商' },
+  { key: 'label', label: '标签' },
+  { key: 'series', label: '系列' },
+  { key: 'genre', label: '类型' }
+]
+
+function filterValues(search: LocalDiscoverSearch): FilterDraft {
+  return Object.fromEntries(LOCAL_FILTER_KEYS.map(key => [key, search[key] ?? ''])) as FilterDraft
+}
+
+function emptyFilters(): Partial<LocalDiscoverSearch> {
+  return Object.fromEntries(LOCAL_FILTER_KEYS.map(key => [key, undefined])) as Partial<LocalDiscoverSearch>
+}
+
+function readViewerTheme(): ViewerTheme {
+  try {
+    return localStorage.getItem('avd:tbl:theme') === 'dark' ? 'dark' : 'light'
+  } catch {
+    return 'light'
   }
-  return <LocalWorkList {...props} />
 }
 
-function LocalWorkList({ search, onSwitchSource, onSearchChange }: LocalPageProps) {
-  const query = search.q ?? ''
-  const year = search.year ?? ''
+export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: LocalPageProps) {
+  const [theme, setTheme] = useState<ViewerTheme>(readViewerTheme)
+  const [draft, setDraft] = useState<FilterDraft>(() => filterValues(search))
+  const [composing, setComposing] = useState(false)
+  const gridRef = useRef<HTMLDivElement>(null)
   const page = search.page ?? 1
-  const person = search.person ?? ''
-  const [input, setInput] = useState(query)
-  useEffect(() => { setInput(query) }, [query])
+  const pageSize = search.size ?? 25
+  const committedFilters = JSON.stringify(LOCAL_FILTER_KEYS.map(key => search[key] ?? ''))
+  const draftFilters = JSON.stringify(LOCAL_FILTER_KEYS.map(key => draft[key].trim()))
+  const filterKey = JSON.stringify({
+    filters: committedFilters, year: search.year, person: search.person, cast: search.cast,
+    order: search.order, seed: search.seed, size: pageSize
+  })
   const works = useQuery({
-    queryKey: ['avdanyu', 'works', person, query, year, page],
-    queryFn: ({ signal }) =>
-      apiGet<LocalWorkPage>('/api/avdanyu/works', { person, q: query, year, page, page_size: PAGE_SIZE }, signal),
-    placeholderData: (previous, previousQuery) => {
-      const key = previousQuery?.queryKey
-      return key?.[2] === person && key?.[3] === query && key?.[4] === year ? previous : undefined
-    },
+    queryKey: ['avdanyu', 'works', filterKey, page],
+    queryFn: ({ signal }) => apiGet<LocalWorkPage>('/api/avdanyu/works', {
+      q: search.q, code: search.code, director: search.director, actress: search.actress,
+      actor: search.actor, maker: search.maker, label: search.label, series: search.series,
+      genre: search.genre, year: search.year, person: search.person, cast: search.cast,
+      order: search.order, seed: search.seed, page, page_size: pageSize
+    }, signal),
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === filterKey ? previous : undefined,
     staleTime: 60_000
   })
 
-  function submitSearch(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    onSearchChange({ q: input.trim() || undefined, page: undefined })
+  useEffect(() => { setDraft(filterValues(search)) }, [committedFilters])
+  useEffect(() => {
+    if (composing || draftFilters === committedFilters) return
+    const values = JSON.parse(draftFilters) as string[]
+    const next = Object.fromEntries(LOCAL_FILTER_KEYS.map((key, index) => [key, values[index] || undefined])) as Partial<LocalDiscoverSearch>
+    const timeout = window.setTimeout(() => onSearchChange({ ...next, page: undefined }, { replace: true }), 350)
+    return () => window.clearTimeout(timeout)
+  }, [draftFilters, committedFilters, composing, onSearchChange])
+  useEffect(() => { if (gridRef.current) gridRef.current.scrollTop = 0 }, [filterKey, page])
+
+  function toggleTheme() {
+    const next = theme === 'light' ? 'dark' : 'light'
+    setTheme(next)
+    try { localStorage.setItem('avd:tbl:theme', next) } catch { /* Browser storage is optional. */ }
   }
+
+  function applyFilters(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const next = Object.fromEntries(LOCAL_FILTER_KEYS.map(key => [key, draft[key].trim() || undefined])) as Partial<LocalDiscoverSearch>
+    onSearchChange({ ...next, page: undefined })
+  }
+
+  function clearFilters() {
+    setDraft(filterValues({}))
+    onSearchChange({ ...emptyFilters(), person: undefined, cast: undefined, page: undefined })
+  }
+
+  function showPerson(person: LocalPerson) {
+    onSearchChange({
+      ...emptyFilters(), person: person.id, work: undefined, year: undefined, cast: undefined,
+      seed: undefined, order: undefined, page: undefined
+    })
+  }
+
+  function showEntity(key: LocalFilterKey, value: string) {
+    onSearchChange({ [key]: value, work: undefined, person: undefined, page: undefined })
+  }
+
   const years = works.data?.years ?? []
-  const heading = works.data?.person
-    ? `${works.data.person.role === 'actress' ? '女演员' : '男演员'}：${works.data.person.name}`
-    : '探索'
-  const description = works.data ? `本地作品 · ${works.data.total.toLocaleString()} 条` : '浏览 NAS 本地作品数据'
+  const catalogueTotal = works.data?.catalogue_total ?? works.data?.total
+  const stat = works.data
+    ? works.data.total === catalogueTotal
+      ? `全库 ${works.data.total.toLocaleString()} 部`
+      : `显示 ${works.data.total.toLocaleString()} / ${catalogueTotal?.toLocaleString()} 部`
+    : '正在加载作品…'
 
   return (
-    <AppPage>
-      <PageHeader title={heading} description={description}>
-        {person ? (
-          <Button variant="outline" onClick={() => onSearchChange({ person: undefined, q: undefined, year: undefined, page: undefined }, true)}>
-            查看全部作品
-          </Button>
-        ) : null}
-        <Button variant="outline" onClick={onSwitchSource}>切换到 JavDB</Button>
-      </PageHeader>
-
-      <form onSubmit={submitSearch} className="flex flex-wrap items-end gap-3">
-        <div className="min-w-48 flex-1 space-y-1.5">
-          <label htmlFor="local-work-search" className="text-sm font-medium">搜索作品</label>
-          <Input
-            id="local-work-search"
-            value={input}
-            onChange={event => setInput(event.target.value)}
-            placeholder="标题、编号或演员"
-            maxLength={200}
-          />
+    <div className="avd-viewer" data-avd-theme={theme}>
+      <header className="avd-header">
+        <div className="avd-logo"><FilmIcon size={17} aria-hidden="true" /><span>avdanyu</span>wiki</div>
+        <select
+          aria-label="收录年份"
+          value={search.year ?? ''}
+          onChange={event => onSearchChange({ year: event.target.value || undefined, page: undefined })}
+        >
+          <option value="">全部年份</option>
+          {search.year && !years.includes(search.year) ? <option value={search.year}>{search.year} 年</option> : null}
+          {years.map(year => <option key={year} value={year}>{year} 年</option>)}
+        </select>
+        <div className="avd-header-spacer" />
+        <div className="avd-header-group">
+          <button type="button" className="avd-button active" onClick={clearFilters}>全部</button>
         </div>
-        <div className="space-y-1.5">
-          <label htmlFor="local-work-year" className="block text-sm font-medium">收录年份</label>
+        <span className="avd-header-stat">{stat}</span>
+        <div className="avd-header-spacer" />
+        <Toolbox onSwitchSource={onSwitchSource} />
+        <button type="button" className="avd-button" onClick={toggleTheme} aria-label="切换明暗主题" title="切换明暗主题">
+          {theme === 'light' ? <MoonIcon size={15} /> : <SunIcon size={15} />}
+        </button>
+      </header>
+
+      <main className="avd-main">
+        <h1 className="avd-sr-only">本地作品查看器</h1>
+        <form className="avd-toolbar" onSubmit={applyFilters}>
+          {FILTER_FIELDS.map(field => (
+            <label className={`avd-search-field ${field.style ?? ''}`} key={field.key} title={field.title}>
+              <SearchIcon size={14} aria-hidden="true" />
+              <span className="avd-sr-only">{field.label}</span>
+              <input
+                type="search"
+                value={draft[field.key]}
+                onChange={event => setDraft(current => ({ ...current, [field.key]: event.target.value }))}
+                onCompositionStart={() => setComposing(true)}
+                onCompositionEnd={() => setComposing(false)}
+                placeholder={field.label}
+                maxLength={200}
+                autoComplete="off"
+              />
+            </label>
+          ))}
           <select
-            id="local-work-year"
-            value={year}
-            onChange={event => onSearchChange({ year: event.target.value || undefined, page: undefined })}
-            className="h-8 rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+            aria-label="人数与视角筛选"
+            value={search.cast ?? ''}
+            onChange={event => {
+              const value = event.target.value as LocalDiscoverSearch['cast'] | ''
+              onSearchChange({ cast: value || undefined, page: undefined })
+            }}
           >
-            <option value="">全部年份</option>
-            {year && !years.includes(year) ? <option value={year}>{year}</option> : null}
-            {years.map(item => <option key={item} value={item}>{item}</option>)}
+            <option value="">人数不限</option>
+            <option value="1v1">1v1</option>
+            <option value="1vN">1女N男</option>
+            <option value="Nv1">N女1男</option>
+            <option value="NvN">N女N男</option>
+            <option value="femaleOnly">仅女优</option>
+            <option value="pov">POV</option>
           </select>
-        </div>
-        <Button type="submit"><SearchIcon data-icon="inline-start" />搜索</Button>
-      </form>
+          <button type="button" className="avd-button" onClick={clearFilters}>× 清空</button>
+          <span className="avd-stat" aria-live="polite">{stat}</span>
+        </form>
 
-      {works.isError ? (
-        <ErrorState message={describeApiError(works.error)} onRetry={() => works.refetch()} retrying={works.isFetching} />
-      ) : works.isPending ? (
-        <MovieGridSkeleton count={PAGE_SIZE} />
-      ) : works.data.items.length === 0 ? (
-        <EmptyState
-          title={page > 1 ? '当前页没有作品，可以返回第一页。' : '没有找到作品，请尝试其他关键词或年份。'}
-          actions={page > 1 ? (
-            <Button variant="outline" onClick={() => onSearchChange({ page: undefined }, true)}>返回第一页</Button>
-          ) : undefined}
-        />
-      ) : (
-        <div className="flex flex-1 flex-col gap-6">
-          <MovieGridLayout>
-            {works.data.items.map((work, index) => (
-              <button
-                key={`${work.id}-${index}`}
-                type="button"
-                aria-label={`查看 ${work.title || work.code} 的详情`}
-                className="block h-full min-w-0 rounded-2xl text-left outline-ring focus-visible:outline-2"
-                onClick={() => onSearchChange({ work: work.id }, true)}
-              >
-                <MovieCard
-                  movie={{ code: work.code || '未知编号', cover: work.cover }}
-                  coverOverlay={<MovieCoverCaption title={work.title || work.code} subtitle={work.date} />}
-                />
-              </button>
-            ))}
-          </MovieGridLayout>
-          <ListPagination
-            page={page}
-            totalPages={Math.max(1, Math.ceil(works.data.total / works.data.page_size))}
-            disabled={works.isFetching}
-            onPageChange={next => onSearchChange({ page: next > 1 ? next : undefined }, true)}
-          />
-        </div>
-      )}
-    </AppPage>
-  )
-}
-
-function LocalWorkDetail({ workId, onBack, onPerson }: {
-  workId: string
-  onBack: () => void
-  onPerson: (person: LocalPerson) => void
-}) {
-  const detail = useQuery({
-    queryKey: ['avdanyu', 'work', workId],
-    queryFn: ({ signal }) => apiGet<{ item: LocalWork }>(`/api/avdanyu/works/${workId}`, undefined, signal),
-    staleTime: 60_000
-  })
-  const work = detail.data?.item
-  return (
-    <AppPage>
-      <div>
-        <Button variant="outline" onClick={onBack}><ArrowLeftIcon data-icon="inline-start" />返回作品列表</Button>
-      </div>
-      {detail.isError ? (
-        <ErrorState message={describeApiError(detail.error)} onRetry={() => detail.refetch()} retrying={detail.isFetching} />
-      ) : !work ? (
-        <p className="text-sm text-muted-foreground" role="status">正在加载作品详情…</p>
-      ) : (
-        <>
-          <PageHeader title={work.title || work.code || '作品详情'} description={work.code || '作品详情'}>
-            {work.source_url ? (
-              <a
-                href={work.source_url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-input px-3 py-2 text-sm hover:bg-accent"
-              >
-                来源网页 <ExternalLinkIcon className="size-4" />
-              </a>
-            ) : null}
-          </PageHeader>
-          <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
-            <div className="aspect-3/2 overflow-hidden rounded-xl bg-muted">
-              <MovieCover source={work.cover} width={1200} loading="eager" />
-            </div>
-            <dl className="grid content-start gap-4 text-sm">
-              {work.original_title !== work.title ? <DetailRow label="原名" value={work.original_title} /> : null}
-              <DetailRow label="发行日期" value={work.date} />
-              <DetailRow label="配信日期" value={work.delivery_date} />
-              <DetailRow label="时长" value={work.duration} />
-              <PersonRow label="女演员" people={work.people.filter(person => person.role === 'actress')} fallback={work.actresses} onPerson={onPerson} />
-              <PersonRow label="男演员" people={work.people.filter(person => person.role === 'actor')} fallback={work.actors} onPerson={onPerson} />
-              <DetailRow label="导演" value={work.director} />
-              <DetailRow label="片商" value={work.maker} />
-              <DetailRow label="系列" value={work.series} />
-              <DetailRow label="厂牌" value={work.label} />
-              <DetailRow label="类型" value={work.genres.join('、')} />
-            </dl>
+        {search.person ? (
+          <div className="avd-person-filter">
+            <span>{works.data?.person ? `${works.data.person.role === 'actress' ? '女优' : '男优'}：${works.data.person.name}` : '演员作品'}</span>
+            <button type="button" className="avd-button" onClick={() => onSearchChange({ person: undefined, page: undefined })}>查看全部作品</button>
           </div>
-        </>
-      )}
-    </AppPage>
-  )
-}
+        ) : null}
 
-function DetailRow({ label, value }: { label: string; value: string }) {
-  if (!value) return null
-  return (
-    <div className="grid grid-cols-[4.5rem_1fr] gap-2">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-words">{value}</dd>
+        {works.data ? <ViewerPager search={search} total={works.data.total} onSearchChange={onSearchChange} /> : null}
+
+        <div className="avd-grid" ref={gridRef} aria-busy={works.isFetching}>
+          {works.isError ? (
+            <div className="avd-error">
+              <p>{describeApiError(works.error)}</p>
+              <button type="button" className="avd-button" onClick={() => void works.refetch()}>重试</button>
+              {search.person ? <button type="button" className="avd-button" onClick={() => onSearchChange({ person: undefined, page: undefined })}>查看全部作品</button> : null}
+            </div>
+          ) : works.isPending ? (
+            <div className="avd-empty" role="status">正在加载作品数据…</div>
+          ) : works.data.items.length === 0 ? (
+            <div className="avd-empty">
+              <p>没有匹配的作品，请尝试调整筛选条件。</p>
+              {page > 1 ? <button type="button" className="avd-button" onClick={() => onSearchChange({ page: undefined })}>返回第一页</button> : null}
+            </div>
+          ) : works.data.items.map((work, index) => (
+            <button
+              type="button"
+              className="avd-card"
+              key={`${work.id}-${index}`}
+              onClick={() => onSearchChange({ work: work.id })}
+              aria-label={`查看 ${work.title || work.code} 的详情`}
+            >
+              <div className="avd-card-poster">
+                <MediaImage source={work.cover} alt="" width={600} className="object-cover" />
+                {work.published_date || work.date ? <span className="avd-date">{work.published_date || work.date}</span> : null}
+              </div>
+              <div className="avd-card-info">
+                <div className="avd-card-title">{work.original_title || work.title || work.code}</div>
+                {work.title && work.title !== work.original_title ? <div className="avd-translation">{work.title}</div> : null}
+                <div className="avd-card-meta">{[work.published_date || work.date, work.code, work.maker].filter(Boolean).join(' · ')}</div>
+                {[work.actresses, work.actors].filter(Boolean).length ? (
+                  <div className="avd-card-meta">{[work.actresses, work.actors].filter(Boolean).join(' × ')}</div>
+                ) : null}
+              </div>
+            </button>
+          ))}
+        </div>
+      </main>
+
+      <ViewerDrawer
+        workId={search.work}
+        theme={theme}
+        onClose={() => onSearchChange({ work: undefined }, { replace: true })}
+        onPerson={showPerson}
+        onEntity={showEntity}
+      />
     </div>
   )
 }
 
-function PersonRow({ label, people, fallback, onPerson }: {
+function Toolbox({ onSwitchSource }: { onSwitchSource: () => void }) {
+  return (
+    <details className="avd-toolbox">
+      <summary className="avd-button">工具箱 ▾</summary>
+      <div className="avd-toolbox-menu">
+        <Link to="/" search={{ library: true }}>媒体库</Link>
+        <Link to="/movies">影片</Link>
+        <Link to="/actors">演员</Link>
+        <Link to="/subscriptions">关注</Link>
+        <button type="button" onClick={onSwitchSource}>JavDB 探索</button>
+        <Link to="/search">搜索</Link>
+        <Link to="/history">观看历史</Link>
+        <Link to="/settings">设置</Link>
+      </div>
+    </details>
+  )
+}
+
+function ViewerPager({ search, total, onSearchChange }: {
+  search: LocalDiscoverSearch
+  total: number
+  onSearchChange: SearchChange
+}) {
+  const [jump, setJump] = useState('')
+  const page = search.page ?? 1
+  const pageSize = search.size ?? 25
+  const pages = Math.max(1, Math.ceil(total / pageSize))
+  const start = Math.min(Math.max(1, page - 10), Math.max(1, pages - 19))
+  const end = Math.min(pages, start + 19)
+  const numbers = Array.from({ length: end - start + 1 }, (_, index) => start + index)
+  const go = (target: number) => onSearchChange({ page: target > 1 ? target : undefined })
+
+  function jumpTo(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const target = Number(jump)
+    if (Number.isInteger(target) && target >= 1 && target <= pages) {
+      go(target)
+      setJump('')
+    }
+  }
+
+  function shuffle() {
+    let seed = Math.floor(Math.random() * 1_000_000_000) + 1
+    if (seed === search.seed) seed = seed === 1_000_000_000 ? 1 : seed + 1
+    onSearchChange({ seed, order: undefined, page: undefined })
+  }
+
+  return (
+    <div className="avd-pager" aria-label="作品分页">
+      <button type="button" className="avd-button" disabled={page <= 1} onClick={() => go(page - 1)}>‹ 上一页</button>
+      {start > 1 ? <button type="button" className="avd-button" onClick={() => go(1)}>1</button> : null}
+      {start > 2 ? <span>…</span> : null}
+      {numbers.map(number => (
+        <button type="button" className={`avd-button avd-page-number ${number === page ? 'current' : ''}`} key={number}
+          disabled={number === page} aria-current={number === page ? 'page' : undefined} onClick={() => go(number)}>{number}</button>
+      ))}
+      {end < pages - 1 ? <span>…</span> : null}
+      {end < pages ? <button type="button" className="avd-button" onClick={() => go(pages)}>{pages}</button> : null}
+      <button type="button" className="avd-button" disabled={page >= pages} onClick={() => go(page + 1)}>下一页 ›</button>
+      <button type="button" className="avd-button" onClick={() => onSearchChange({ order: search.order === 'asc' && !search.seed ? undefined : 'asc', seed: undefined, page: undefined })}>
+        时间{search.order === 'asc' && !search.seed ? ' ▲' : ''}
+      </button>
+      <button type="button" className="avd-button" onClick={shuffle}>随机</button>
+      <form className="avd-pager-info" onSubmit={jumpTo}>
+        <span>第 {page}/{pages} 页 · 每页</span>
+        <select aria-label="每页作品数" value={pageSize} onChange={event => {
+          const value = Number(event.target.value)
+          const size = value === 50 || value === 100 || value === 200 ? value : undefined
+          onSearchChange({ size, page: undefined })
+        }}>
+          {[25, 50, 100, 200].map(size => <option key={size} value={size}>{size}</option>)}
+        </select>
+        <span>部 · 跳至</span>
+        <input aria-label="跳转页码" type="number" min={1} max={pages} value={jump} onChange={event => setJump(event.target.value)} />
+        <span>页</span>
+        <button type="submit" className="avd-button">跳转</button>
+      </form>
+    </div>
+  )
+}
+
+async function copyText(value: string) {
+  if (navigator.clipboard) {
+    try { await navigator.clipboard.writeText(value); return } catch { /* HTTP NAS addresses need the fallback. */ }
+  }
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  const textarea = document.createElement('textarea')
+  textarea.value = value
+  textarea.setAttribute('readonly', '')
+  textarea.style.position = 'fixed'
+  textarea.style.opacity = '0'
+  const container = active?.closest('.avd-drawer') ?? document.body
+  container.appendChild(textarea)
+  try {
+    textarea.select()
+    if (!document.execCommand('copy')) throw new Error('copy failed')
+  } finally {
+    textarea.remove()
+    active?.focus()
+  }
+}
+
+function ViewerDrawer({ workId, theme, onClose, onPerson, onEntity }: {
+  workId?: string
+  theme: ViewerTheme
+  onClose: () => void
+  onPerson: (person: LocalPerson) => void
+  onEntity: (key: LocalFilterKey, value: string) => void
+}) {
+  const [copyStatus, setCopyStatus] = useState('')
+  const [dimensions, setDimensions] = useState<{ width: number; height: number } | null>(null)
+  const detail = useQuery({
+    queryKey: ['avdanyu', 'work', workId],
+    queryFn: ({ signal }) => apiGet<{ item: LocalWork }>(`/api/avdanyu/works/${workId}`, undefined, signal),
+    enabled: Boolean(workId),
+    staleTime: 60_000
+  })
+  const work = detail.data?.item
+  useEffect(() => { setCopyStatus(''); setDimensions(null) }, [workId])
+  const posterStyle: CSSProperties = dimensions
+    ? { aspectRatio: `${dimensions.width} / ${dimensions.height}`, maxWidth: `${Math.min(dimensions.width, 800)}px` }
+    : { aspectRatio: '3 / 2' }
+
+  async function copyCode() {
+    if (!work?.code) return
+    try { await copyText(work.code); setCopyStatus('已复制') } catch { setCopyStatus('复制失败，请手动选择番号') }
+  }
+
+  return (
+    <DialogPrimitive.Root open={Boolean(workId)} onOpenChange={open => { if (!open) onClose() }}>
+      {workId ? (
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Backdrop className="avd-backdrop" />
+          <DialogPrimitive.Popup className="avd-drawer" data-avd-theme={theme}>
+            <DialogPrimitive.Close className="avd-button avd-drawer-close">× 关闭</DialogPrimitive.Close>
+            <DialogPrimitive.Title className="avd-detail-title">{work?.original_title || work?.title || '作品详情'}</DialogPrimitive.Title>
+            <DialogPrimitive.Description className="avd-sr-only">作品详情，按 Escape 或点击关闭返回作品列表。</DialogPrimitive.Description>
+            {detail.isError ? (
+              <div className="avd-empty">
+                <p>{describeApiError(detail.error)}</p>
+                <button type="button" className="avd-button" onClick={() => void detail.refetch()}>重试</button>
+              </div>
+            ) : !work ? (
+              <div className="avd-empty" role="status">正在加载作品详情…</div>
+            ) : (
+              <>
+                <div className="avd-detail-translation">{work.title !== work.original_title ? work.title : '（无中文标题）'}</div>
+                <div className="avd-detail-meta">
+                  {[work.published_date || work.date, work.code].filter(Boolean).join(' · ')}
+                  {work.code ? <button type="button" className="avd-copy" onClick={() => void copyCode()} aria-label="复制番号" title="复制番号">
+                    {copyStatus === '已复制' ? <CheckIcon size={14} /> : <CopyIcon size={14} />}
+                  </button> : null}
+                  <span aria-live="polite">{copyStatus ? ` ${copyStatus}` : ''}</span>
+                </div>
+                <div className="avd-external">
+                  {work.code ? <a className="javdb" href={`https://javdb.com/search?q=${encodeURIComponent(work.code)}&f=all`} target="_blank" rel="noopener noreferrer">JavDB ↗</a> : null}
+                  {work.source_url ? <a href={work.source_url} target="_blank" rel="noopener noreferrer">原帖 ↗</a> : null}
+                </div>
+                <div className="avd-detail-poster" style={posterStyle}>
+                  <MediaImage source={work.cover} alt={work.original_title || work.title} width={1200} loading="eager" className="object-contain"
+                    onImageLoad={image => { if (image.naturalWidth && image.naturalHeight) setDimensions({ width: image.naturalWidth, height: image.naturalHeight }) }} />
+                </div>
+                <div className="avd-detail-fields">
+                  <PersonField label="出演者" people={work.people.filter(person => person.role === 'actress')} fallback={work.actresses} onPerson={onPerson} />
+                  <PersonField label="出演AV男優" people={work.people.filter(person => person.role === 'actor')} fallback={work.actors} onPerson={onPerson} />
+                  <EntityField label="監督" kind="director" entities={work.entities} fallback={work.director} onEntity={onEntity} />
+                  <DetailField label="配信開始日" value={work.delivery_date} />
+                  <DetailField label="商品発売日" value={work.release_date} />
+                  <DetailField label="収録時間" value={work.duration} />
+                  <DetailField label="配信品番" value={work.delivery_code} onSelect={value => onEntity('code', value)} />
+                  <DetailField label="メーカー品番" value={work.maker_code} onSelect={value => onEntity('code', value)} />
+                  <DetailField label="品番" value={work.raw_code || work.code} onSelect={value => onEntity('code', value)} />
+                  <EntityField label="片商" kind="maker" entities={work.entities} fallback={work.maker} onEntity={onEntity} />
+                  <EntityField label="标签" kind="label" entities={work.entities} fallback={work.label} onEntity={onEntity} />
+                  <EntityField label="系列" kind="series" entities={work.entities} fallback={work.series} onEntity={onEntity} />
+                  <EntityField label="类型" kind="genre" entities={work.entities} fallback={work.genres.join('、')} onEntity={onEntity} />
+                </div>
+              </>
+            )}
+          </DialogPrimitive.Popup>
+        </DialogPrimitive.Portal>
+      ) : null}
+    </DialogPrimitive.Root>
+  )
+}
+
+function DetailField({ label, value, onSelect }: { label: string; value: string; onSelect?: (value: string) => void }) {
+  if (!value) return null
+  return (
+    <div className="avd-detail-field">
+      <h4>{label}</h4>
+      <p>{onSelect ? <button type="button" className="avd-field-link" onClick={() => onSelect(value)}>{value}</button> : value}</p>
+    </div>
+  )
+}
+
+function hasAdditionalText(fallback: string, names: string[]) {
+  const compact = (value: string) => value.normalize('NFKC').toLowerCase().replace(/[\s、,，/／]+/g, '')
+  return Boolean(fallback) && compact(fallback) !== compact(names.join(''))
+}
+
+function EntityField({ label, kind, entities, fallback, onEntity }: {
+  label: string
+  kind: LocalEntity['type']
+  entities: LocalEntity[]
+  fallback: string
+  onEntity: (key: LocalFilterKey, value: string) => void
+}) {
+  const names = (entities ?? []).filter(entity => entity.type === kind)
+  if (!names.length && !fallback) return null
+  return (
+    <div className="avd-detail-field">
+      <h4>{label}</h4>
+      {names.length ? (
+        <>
+          <p>{names.map((entity, index) => (
+            <span key={`${entity.type}-${entity.name}`}>
+              {index && kind !== 'genre' ? '、' : ''}
+              <button type="button" className={kind === 'genre' ? 'avd-genre' : 'avd-field-link'}
+                onClick={() => onEntity(kind, `=${entity.name}`)}>{entity.name}</button>
+            </span>
+          ))}</p>
+          {hasAdditionalText(fallback, names.map(entity => entity.name)) ? <p className="avd-raw">原始信息：{fallback}</p> : null}
+        </>
+      ) : <p>{fallback}</p>}
+    </div>
+  )
+}
+
+function PersonField({ label, people, fallback, onPerson }: {
   label: string
   people: LocalPerson[]
   fallback: string
   onPerson: (person: LocalPerson) => void
 }) {
-  if (!people.length) return <DetailRow label={label} value={fallback} />
+  if (!people.length && !fallback) return null
   return (
-    <div className="grid grid-cols-[4.5rem_1fr] gap-2">
-      <dt className="pt-1.5 text-muted-foreground">{label}</dt>
-      <dd className="min-w-0">
-        <div className="flex flex-wrap gap-2">
-          {people.map(person => (
-            <Button key={person.id} variant="outline" size="sm" onClick={() => onPerson(person)}>
-              {person.name}
-            </Button>
-          ))}
-        </div>
-        {fallback ? <p className="mt-2 break-words text-xs text-muted-foreground">原始信息：{fallback}</p> : null}
-      </dd>
+    <div className="avd-detail-field">
+      <h4>{label}</h4>
+      {people.length ? (
+        <>
+          <p>{people.map((person, index) => (
+            <span key={person.id}>{index ? '、' : ''}<button type="button" className="avd-field-link" onClick={() => onPerson(person)}>{person.name}</button></span>
+          ))}</p>
+          {hasAdditionalText(fallback, people.map(person => person.name)) ? <p className="avd-raw">原始信息：{fallback}</p> : null}
+        </>
+      ) : <p>{fallback}</p>}
     </div>
   )
 }
