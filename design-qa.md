@@ -5,7 +5,7 @@
 - 视觉基准：本地 `../avdanyu-viewer.html`，以及用户提供的首页和作品详情参考截图。
 - 实际页面：功能分支编译产物，通过仅监听本机的临时服务读取本地 SQLite，未连接 NAS 进行修改。
 - 桌面详情：同一部作品，视口 1873 × 900 CSS px、设备像素比 2；按参考图截取顶部 1873 × 462 CSS px，得到 3746 × 924 像素截图。临时证据：`/private/tmp/avd-viewer-preview-check/compare-fullheight.jpg`、`/private/tmp/avd-viewer-preview-check/compare-detail-fullheight.jpg`。
-- 桌面首页：937 CSS px 宽、设备像素比 2；按工具栏区域截取 1874 × 550 像素，对照用户首页参考图。临时证据：`/private/tmp/avd-viewer-preview-check/compare-home-injected.jpg`。
+- 桌面首页：937 CSS px 宽、设备像素比 2；按工具栏区域截取 1874 × 550 像素，对照用户首页参考图。最终构建的临时证据：`/private/tmp/avd-viewer-preview-check/compare-home-v3.jpg`。
 - 移动端：375 × 667 CSS px、设备像素比 1。临时证据：`/private/tmp/avd-viewer-preview-check/mobile-list.png`、`/private/tmp/avd-viewer-preview-check/mobile-drawer.png`。
 
 ## 核验与修复
