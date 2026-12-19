@@ -94,14 +94,14 @@
 .avd-toolbox-menu a:hover, .avd-toolbox-menu button:hover { color: var(--avd-blue); background: var(--avd-panel2); }
 .avd-main { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: 10px; padding: 12px 16px; }
 .avd-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
-.avd-search-field { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 8px; border: 1px solid var(--avd-line); border-radius: 8px; background: var(--avd-panel); color: var(--avd-muted); }
+.avd-search-field { display: inline-flex; width: 128px; align-items: center; gap: 4px; height: 32px; padding: 0 8px; border: 1px solid var(--avd-line); border-radius: 8px; background: var(--avd-panel); color: var(--avd-muted); }
 .avd-search-field:focus-within { border-color: var(--avd-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--avd-blue) 14%, transparent); }
-.avd-search-field input { width: 108px; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: var(--avd-text); font-size: 13px; }
+.avd-search-field input { width: 0; min-width: 0; flex: 1; padding: 0; border: 0; outline: 0; background: transparent; color: var(--avd-text); font-size: 13px; }
 .avd-search-field input:focus-visible { outline: 0; }
-.avd-search-field.wide input { width: 150px; }
-.avd-search-field.person input { width: 135px; }
+.avd-search-field.wide { width: 170px; }
+.avd-search-field.narrow { width: 96px; }
 .avd-search-field input::placeholder { color: var(--avd-muted); opacity: 1; }
-.avd-toolbar select { height: 32px; padding: 0 8px; background: var(--avd-panel); font-weight: 400; }
+.avd-toolbar select { width: 130px; height: 32px; padding: 0 8px; background: var(--avd-panel); font-weight: 400; }
 .avd-stat { margin-left: auto; color: var(--avd-muted); font-size: 12px; white-space: nowrap; }
 .avd-person-filter { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; color: var(--avd-blue); font-size: 13px; }
 .avd-pager { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 5px; }
@@ -150,9 +150,6 @@
   .avd-header-stat { display: none; }
   .avd-main { padding: 10px; }
   .avd-toolbar { gap: 5px; }
-  .avd-search-field input { width: 86px; }
-  .avd-search-field.wide input { width: 120px; }
-  .avd-search-field.person input { width: 115px; }
   .avd-pager .avd-page-number:not(.current) { display: none; }
   .avd-pager-info { margin-left: 0; }
   .avd-drawer { padding: 16px 16px 40px; }

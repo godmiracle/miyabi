@@ -71,13 +71,13 @@ type ViewerTheme = 'light' | 'dark'
 const FILTER_FIELDS: { key: LocalFilterKey; label: string; style?: string; title?: string }[] = [
   { key: 'q', label: '全局搜索', style: 'wide', title: '搜索标题、译名、番号、演员及其他资料' },
   { key: 'code', label: '品番' },
-  { key: 'director', label: '監督' },
+  { key: 'director', label: '監督', style: 'narrow' },
   { key: 'actress', label: '出演者 (=精准)', style: 'person', title: '以 = 开头进行姓名精确匹配' },
   { key: 'actor', label: '男優 (=精准)', style: 'person', title: '以 = 开头进行姓名精确匹配' },
-  { key: 'maker', label: '片商' },
-  { key: 'label', label: '标签' },
-  { key: 'series', label: '系列' },
-  { key: 'genre', label: '类型' }
+  { key: 'maker', label: '片商', style: 'narrow' },
+  { key: 'label', label: '标签', style: 'narrow' },
+  { key: 'series', label: '系列', style: 'narrow' },
+  { key: 'genre', label: '类型', style: 'narrow' }
 ]
 
 function filterValues(search: LocalDiscoverSearch): FilterDraft {
@@ -410,7 +410,10 @@ function ViewerDrawer({ workId, theme, onClose, onPerson, onEntity }: {
   const work = detail.data?.item
   useEffect(() => { setCopyStatus(''); setDimensions(null) }, [workId])
   const posterStyle: CSSProperties = dimensions
-    ? { aspectRatio: `${dimensions.width} / ${dimensions.height}`, maxWidth: `${Math.min(dimensions.width, 800)}px` }
+    ? {
+        aspectRatio: `${dimensions.width} / ${dimensions.height}`,
+        maxWidth: `min(${Math.min(dimensions.width, 800)}px, calc(70vh * ${dimensions.width / dimensions.height}), ${660 * dimensions.width / dimensions.height}px)`
+      }
     : { aspectRatio: '3 / 2' }
 
   async function copyCode() {
