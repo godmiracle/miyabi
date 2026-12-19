@@ -1,6 +1,6 @@
 services:
   miyabi:
-    image: "ghcr.io/godmiracle/miyabi-avdanyu:${MIYABI_IMAGE_TAG:-avdanyu-display}"
+    image: "ghcr.io/godmiracle/miyabi-avdanyu:${MIYABI_IMAGE_TAG:-latest}"
     restart: unless-stopped
     ports:
       - "${MIYABI_PORT:-8080}:8080"
@@ -14,7 +14,7 @@ services:
       - avdanyu
 
   avdanyu:
-    image: "ghcr.io/godmiracle/miyabi-avdanyu-catalogue:${MIYABI_IMAGE_TAG:-avdanyu-display}"
+    image: "ghcr.io/godmiracle/miyabi-avdanyu-catalogue:${MIYABI_IMAGE_TAG:-latest}"
     restart: unless-stopped
     user: "${AVDANYU_UID:-65534}:${AVDANYU_GID:-65534}"
     volumes:

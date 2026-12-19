@@ -37,7 +37,7 @@ python3 avdanyu_catalogue/export_snapshot.py /原始/avdanyu-data /一个尚不�
 
 镜像由 GitHub Actions 在 `feat/avdanyu-display` 分支更新时构建，标签为 `avdanyu-display`；合并至 `master` 后，`master` 的构建使用 `latest` 标签。两份镜像还会使用相同的 `sha-完整提交号` 标签，便于选择同一源码版本。相同提交重新构建时，该标签的镜像可能变化；如需严格固定，需将 Compose 中两项 `image` 分别改为对应镜像的 `@sha256:摘要` 格式，不能通过共用的 `MIYABI_IMAGE_TAG` 设置。当前仅构建群晖 N100 使用的 `linux/amd64` 架构。请等待 GitHub Actions 全部成功后再更新镜像。
 
-GitHub 首次创建的镜像包默认为私有，若保持私有，需要先在 NAS 登录 GHCR；如选择公开包，公开后不能再改回私有。公开镜像只包含项目代码，不包含本地数据库或 `.env`。
+本仓库的两份镜像包已公开，NAS 拉取时不需要登录 GHCR。镜像只包含项目代码，不包含本地数据库或 `.env`；GitHub 镜像包一旦公开，不能再改回私有。
 
 在本目录创建 `.env`，填写实际路径和自行设置的密码，例如：
 
@@ -59,7 +59,7 @@ MIYABI_PORT=8080
 docker compose -f compose.ghcr.yml pull && docker compose -f compose.ghcr.yml up -d
 ```
 
-后续更新也执行这条命令；前一步成功后才会启动容器，仓库有新提交不会自动更新已运行的容器。默认拉取 `avdanyu-display` 标签；如需选择特定源码版本或使用 `master` 镜像，可在 `.env` 里分别设置 `MIYABI_IMAGE_TAG=sha-完整提交号` 或 `MIYABI_IMAGE_TAG=latest`。
+后续更新也执行这条命令；前一步成功后才会启动容器，仓库有新提交不会自动更新已运行的容器。默认拉取 `master` 构建的 `latest` 标签；如需选择特定源码版本或功能分支镜像，可在 `.env` 里分别设置 `MIYABI_IMAGE_TAG=sha-完整提交号` 或 `MIYABI_IMAGE_TAG=avdanyu-display`。
 
 打开 `http://NAS地址:8080`，登录后进入“探索”。Miyabi 的配置与图片缓存保存在 Docker 的 `miyabi-data` 卷中；两个 SQLite 文件与翻译文件仍保存在 NAS 的挂载目录。数据服务不单独暴露端口。
 

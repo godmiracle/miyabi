@@ -4,6 +4,8 @@
 
 Miyabi 支持直接对接 115、光鸭、PikPak 和本地影片进行刮削、订阅，也可作为底层服务为 Emby / Jellyfin 提供支持。
 
+本 Fork 增加了基于 avdanyu SQLite 数据的本地作品海报墙，适合部署在 NAS。此数据源的播放对接和自动更新尚未实现。
+
 [Telegram Channel](https://t.me/miyabi_cn) | [English](README.md)
 
 > [!IMPORTANT]
@@ -17,39 +19,64 @@ Miyabi 支持直接对接 115、光鸭、PikPak 和本地影片进行刮削、�
 
 ## 快速开始
 
+当前发布的镜像适用于 `linux/amd64`，包括 Intel N100 群晖。先在 NAS 准备数据目录，放入同一份快照的 `avdanyu.db`、`avdanyu-index.db`，以及可选的 `translations.json`。导出前请停止原数据更新；安全导出方法见[本地作品部署说明](README_AVDANYU.md)。
+
 创建 `docker-compose.yml` 文件：
 
 ```yaml
 services:
   miyabi:
-    image: ghcr.io/ppxb/miyabi:latest
-    container_name: miyabi
+    image: "ghcr.io/godmiracle/miyabi-avdanyu:${MIYABI_IMAGE_TAG:-latest}"
     restart: unless-stopped
-    security_opt:
-      - no-new-privileges:true
     ports:
-      # 使用反向代理时可改为 "127.0.0.1:8080:8080"，仅监听宿主机回环地址
-      - "8080:8080"
-    volumes:
-      - /path/to/data:/app/data
+      - "${MIYABI_PORT:-8080}:8080"
     environment:
-      - MIYABI_ACCESS_PASSWORD=change-this-password
+      MIYABI_ACCESS_PASSWORD: "${MIYABI_ACCESS_PASSWORD:?请在 .env 中设置访问密码}"
+      MIYABI_AVDANYU_URL: http://avdanyu:8090
+      MIYABI_AVDANYU_COVER_HOSTS: "${MIYABI_AVDANYU_COVER_HOSTS:-}"
+    volumes:
+      - miyabi-data:/app/data
+    depends_on:
+      - avdanyu
+
+  avdanyu:
+    image: "ghcr.io/godmiracle/miyabi-avdanyu-catalogue:${MIYABI_IMAGE_TAG:-latest}"
+    restart: unless-stopped
+    user: "${AVDANYU_UID:-65534}:${AVDANYU_GID:-65534}"
+    volumes:
+      - type: bind
+        source: "${AVDANYU_DATA_DIR:?请在 .env 中设置数据目录的绝对路径}"
+        target: /data
+        read_only: true
+
+volumes:
+  miyabi-data:
 ```
 
-启动并查看日志：
+在同一目录创建 `.env`，将数据目录改为你的实际路径，**将密码替换为自己设置的强密码**：
 
-```bash
-docker compose up -d
-docker logs -f miyabi
+```dotenv
+AVDANYU_DATA_DIR=/volume1/docker/miyabi/avdanyu-data
+MIYABI_ACCESS_PASSWORD=请替换成自己的强密码
 ```
 
-启动后访问 `http://<服务器IP>:8080`。
+不要分享或上传 `.env`。数据服务需要有权读取 NAS 数据目录；如果权限不足，可在 `.env` 中设置有读取权限的 `AVDANYU_UID` 和 `AVDANYU_GID`。
 
-升级：
+拉取镜像并启动：
 
 ```bash
 docker compose pull && docker compose up -d
 ```
+
+启动后访问 `http://<NAS-IP>:8080`，登录后进入「探索」。作品数据目录只读挂载；Miyabi 的配置与图片缓存保存在 `miyabi-data` 数据卷中，数据服务不会单独暴露端口。
+
+后续 GitHub Actions 构建成功后，可执行相同命令更新：
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+仓库不包含你的作品数据库；仓库代码更新后，已运行的容器也不会自动更新。异地访问建议使用 VPN 或 HTTPS 反向代理，并保留访问密码。
 
 ## 启动配置
 

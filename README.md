@@ -4,6 +4,8 @@ A one-stop Jav management platform supporting 115, Guangya, PikPak, and Emby.
 
 Miyabi also supports local media scraping and subscriptions, and can serve as an underlying service for Emby and Jellyfin.
 
+This fork adds an avdanyu-based local catalogue for browsing a poster wall from SQLite data on a NAS. Video playback and automatic catalogue updates are not part of this integration yet.
+
 [Telegram Channel](https://t.me/miyabi_cn) | [中文](README_CN.md)
 
 > [!IMPORTANT]
@@ -17,39 +19,64 @@ Miyabi also supports local media scraping and subscriptions, and can serve as an
 
 ## Quick Start
 
+The published images target `linux/amd64` (including Intel N100 NAS devices). Prepare a NAS directory containing `avdanyu.db`, `avdanyu-index.db`, and optionally `translations.json`. These databases must be from the same snapshot; stop the data updater before exporting them. See the [local catalogue guide](README_AVDANYU.md) for a safe export.
+
 Create a `docker-compose.yml` file:
 
 ```yaml
 services:
   miyabi:
-    image: ghcr.io/ppxb/miyabi:latest
-    container_name: miyabi
+    image: "ghcr.io/godmiracle/miyabi-avdanyu:${MIYABI_IMAGE_TAG:-latest}"
     restart: unless-stopped
-    security_opt:
-      - no-new-privileges:true
     ports:
-      # When using a reverse proxy, change this to "127.0.0.1:8080:8080" to listen on the host loopback only
-      - "8080:8080"
-    volumes:
-      - /path/to/data:/app/data
+      - "${MIYABI_PORT:-8080}:8080"
     environment:
-      - MIYABI_ACCESS_PASSWORD=change-this-password
+      MIYABI_ACCESS_PASSWORD: "${MIYABI_ACCESS_PASSWORD:?请在 .env 中设置访问密码}"
+      MIYABI_AVDANYU_URL: http://avdanyu:8090
+      MIYABI_AVDANYU_COVER_HOSTS: "${MIYABI_AVDANYU_COVER_HOSTS:-}"
+    volumes:
+      - miyabi-data:/app/data
+    depends_on:
+      - avdanyu
+
+  avdanyu:
+    image: "ghcr.io/godmiracle/miyabi-avdanyu-catalogue:${MIYABI_IMAGE_TAG:-latest}"
+    restart: unless-stopped
+    user: "${AVDANYU_UID:-65534}:${AVDANYU_GID:-65534}"
+    volumes:
+      - type: bind
+        source: "${AVDANYU_DATA_DIR:?请在 .env 中设置数据目录的绝对路径}"
+        target: /data
+        read_only: true
+
+volumes:
+  miyabi-data:
 ```
 
-Start the service and view logs:
+Create an `.env` file in the same directory. Replace both values with your actual data directory and a strong, unique password:
 
-```bash
-docker compose up -d
-docker logs -f miyabi
+```dotenv
+AVDANYU_DATA_DIR=/volume1/docker/miyabi/avdanyu-data
+MIYABI_ACCESS_PASSWORD=replace-with-a-strong-unique-password
 ```
 
-After startup, visit `http://<server-ip>:8080`.
+Do not upload or share `.env`. The catalogue container must have read permission for the NAS directory; set `AVDANYU_UID` and `AVDANYU_GID` in `.env` if needed.
 
-Upgrade:
+Pull the images and start the services:
 
 ```bash
 docker compose pull && docker compose up -d
 ```
+
+Open `http://<NAS-IP>:8080`, sign in, and select **Explore**. The catalogue directory is read-only; Miyabi settings and image cache persist in the `miyabi-data` volume. The data service is not exposed separately.
+
+To update after a successful GitHub Actions build, run:
+
+```bash
+docker compose pull && docker compose up -d
+```
+
+The repository does not contain your catalogue data, and existing containers do not update automatically. For an external connection, use a VPN or HTTPS reverse proxy and keep the access password enabled.
 
 ## Configuration
 
