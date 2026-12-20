@@ -27,8 +27,10 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
   const [onlineRequested, setOnlineRequested] = useState(false)
   const [mode, setMode] = useState<PlaybackMode>('auto')
   const [playing, setPlaying] = useState<{ src: string; kind: PlaybackKind; local: boolean; trailer: boolean } | null>(null)
+  const [playbackNotice, setPlaybackNotice] = useState('')
   const selectRef = useRef<HTMLSelectElement>(null)
   const trailerSelectRef = useRef<HTMLSelectElement>(null)
+  const playingRef = useRef(playing)
   const playbackRequest = useRef(0)
   const previousRevision = useRef(revision)
   const files = useQuery({
@@ -56,6 +58,7 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
     staleTime: 5 * 60_000,
     retry: false
   })
+  useEffect(() => { playingRef.current = playing }, [playing])
   useEffect(() => {
     if (previousRevision.current === revision) return
     previousRevision.current = revision
@@ -63,7 +66,10 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
     start.reset()
     setSelected('')
     setSelectedTrailer('')
-    setPlaying(current => current?.local ? null : current)
+    if (playingRef.current?.local) {
+      setPlaying(null)
+      setPlaybackNotice('本地扫描结果已更新，请重新播放。')
+    }
   }, [revision, start.reset])
   const fileId = (items.some(item => item.id === selected) ? selected : '') || (items.length === 1 ? items[0]?.id : '') || ''
   const mainFile = items.find(item => item.id === fileId)
@@ -79,11 +85,13 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
   const kind = playbackKindFor(mode, playing)
 
   function playLocal() {
+    setPlaybackNotice('')
     if (fileId) start.mutate({ id: fileId, request: ++playbackRequest.current })
     else selectRef.current?.focus()
   }
 
   function playTrailer(online = false) {
+    setPlaybackNotice('')
     if (!online && localTrailers.length > 0 && !localTrailerId) { trailerSelectRef.current?.focus(); return }
     if ((!online && localTrailerId) || onlineAvailable) {
       playbackRequest.current++
@@ -152,6 +160,7 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
         </label>
       ) : null}
       {start.isError ? <p className="avd-play-hint" role="alert">{describeApiError(start.error)}</p> : null}
+      {playbackNotice ? <p className="avd-play-hint" role="status">{playbackNotice}</p> : null}
       {playing ? (
         <>
           <div className="avd-play-options">
