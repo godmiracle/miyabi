@@ -76,6 +76,9 @@ def strict_code_key(value):
         base = strict_code_key(value[:suffix.start()])
         markers = re.findall(r"[A-Z0-9]+", suffix.group())
         return base + ":RELEASE:" + ":".join(markers)
+    attached = re.search(r"(?<=\d)(?:LTX|CH|C)$", value)
+    if attached:
+        return strict_code_key(value[:attached.start()]) + ":ATTACHED:" + attached.group()
     fc2 = re.fullmatch(r"FC2[-_. ]*(?:PPV)?[-_. ]*(\d+)", value)
     if fc2:
         return f"FC2:PPV:{int(fc2.group(1))}"

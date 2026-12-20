@@ -101,7 +101,11 @@ class CatalogueTest(unittest.TestCase):
         self.assertNotEqual(strict_code_key("060326-001"), strict_code_key("060326-01"))
         self.assertEqual(strict_code_key("ABC-001-LTX-C"), strict_code_key("abc-1-ltx-c"))
         self.assertEqual(strict_code_key("ABC-001-C"), strict_code_key("abc-1-c"))
+        self.assertEqual(strict_code_key("ABC-001LTX"), strict_code_key("abc-1ltx"))
+        self.assertEqual(strict_code_key("ABC-001CH"), strict_code_key("abc-1ch"))
         self.assertNotEqual(strict_code_key("ABC-001-LTX"), strict_code_key("ABC-001"))
+        self.assertNotEqual(strict_code_key("ABC-001C"), strict_code_key("ABC-001"))
+        self.assertNotEqual(strict_code_key("ABC-001C"), strict_code_key("ABC-001-C"))
 
     def test_local_release_markers_fall_back_to_base_code(self):
         for code in (
@@ -132,6 +136,10 @@ class CatalogueTest(unittest.TestCase):
             ("ABC-001-C", "abc-1-c"),
             ("ABC-001-CD1-LTX-C", "abc-1-cd1-ltx"),
             ("ABC-001C", "abc-001c"),
+            ("ABC-001C", "abc-1c"),
+            ("ABC-001LTX", "abc-1ltx"),
+            ("ABC-001CH", "abc-1ch"),
+            ("ABC-001LTX-C", "abc-1ltx"),
         ):
             with self.subTest(code=code, indexed=indexed):
                 parent = Path(tempfile.mkdtemp(prefix="miyabi-local-exact-variant-test-"))
