@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 LOG = logging.getLogger("avdanyu_catalogue")
 CAST_MODES = {"1v1": 1, "1vN": 2, "Nv1": 4, "NvN": 8, "femaleOnly": 16, "pov": 32}
+LOCAL_RELEASE_MARKER = r"(?:LTX|CHS|CHT|CH|C|(?:CD|DISC|PART)\d+|(?:HD|FHD|UHD|HDR|HEVC|AVC)\d*)"
 RELATION_FILTERS = {
     "actress": ("work_people", "role", "actress"),
     "actor": ("work_people", "role", "actor"),
@@ -60,12 +61,21 @@ def code_key(value):
     return match.group(1) + str(int(match.group(2))) if match else value
 
 
+def normalise_code(value):
+    value = unicodedata.normalize("NFKC", str(value or "")).strip().upper()
+    return value.translate(str.maketrans({"－": "-", "﹣": "-", "–": "-", "—": "-", "＿": "_"}))
+
+
 def strict_code_key(value):
     """Comparison key that preserves prefixes, suffixes and multipart dates."""
-    value = unicodedata.normalize("NFKC", str(value or "")).strip().upper()
-    value = value.translate(str.maketrans({"－": "-", "﹣": "-", "–": "-", "—": "-", "＿": "_"}))
+    value = normalise_code(value)
     if not value:
         return ""
+    suffix = re.search(rf"(?:[-_. ]+{LOCAL_RELEASE_MARKER})+$", value)
+    if suffix and suffix.start() > 0:
+        base = strict_code_key(value[:suffix.start()])
+        markers = re.findall(r"[A-Z0-9]+", suffix.group())
+        return base + ":RELEASE:" + ":".join(markers)
     fc2 = re.fullmatch(r"FC2[-_. ]*(?:PPV)?[-_. ]*(\d+)", value)
     if fc2:
         return f"FC2:PPV:{int(fc2.group(1))}"
@@ -80,16 +90,32 @@ def strict_code_key(value):
     return "RAW:" + value
 
 
+def local_code_candidates(value):
+    """Try the complete identifier before removing known release markers."""
+    value = normalise_code(value)
+    keys = []
+    while value:
+        key = strict_code_key(value)
+        if key and key not in keys:
+            keys.append(key)
+        suffix = re.search(rf"(?:[-_. ]+{LOCAL_RELEASE_MARKER}|(?<=\d)(?:LTX|CH|C))$", value)
+        if not suffix:
+            break
+        value = value[:suffix.start()].strip()
+    return tuple(keys)
+
+
 @lru_cache(maxsize=2)
 def local_associations(index_path, _fingerprint, local_codes):
     """Resolve local numbers conservatively; ambiguous catalogue matches stay unassigned."""
     representatives = defaultdict(list)
     for code in local_codes:
-        key = strict_code_key(code)
-        if key:
-            representatives[key].append(code)
+        keys = local_code_candidates(code)
+        if keys:
+            representatives[keys].append(code)
     if not representatives:
         return frozenset(), (), ()
+    lookup_keys = {key for keys in representatives for key in keys}
     candidates = defaultdict(set)
     with closing(read_only_connection(Path(index_path))) as conn:
         # The catalogue's search key deliberately collapses prefixes and does
@@ -98,11 +124,11 @@ def local_associations(index_path, _fingerprint, local_codes):
         rows = conn.execute("SELECT work_id, code_token FROM work_codes")
         for work_id, token in rows:
             key = strict_code_key(token)
-            if key in representatives:
+            if key in lookup_keys:
                 candidates[key].add(work_id)
     matched, unmatched, ambiguous = set(), [], []
-    for key, codes in representatives.items():
-        refs = candidates.get(key, set())
+    for keys, codes in representatives.items():
+        refs = next((candidates[key] for key in keys if key in candidates), set())
         if len(refs) == 1:
             matched.update(refs)
         elif refs:

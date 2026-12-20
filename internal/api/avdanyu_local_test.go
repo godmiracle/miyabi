@@ -50,6 +50,27 @@ func TestAvdanyuLocalScanRecognizesOnlyLocalMedia(t *testing.T) {
 	}
 }
 
+func TestAvdanyuLocalScanPreservesReleaseMarkers(t *testing.T) {
+	root := t.TempDir()
+	want := []string{"ABF-029-LTX", "ABF-030-LTX-C", "ABF-034-C", "ABF-038-C-LTX", "ABF-039-CD1-LTX-C", "ABF-040-HD1080-LTX-C"}
+	for _, code := range want {
+		dir := filepath.Join(root, "JAV_output", "ABF", code)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, code+".strm"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, codes, _, err := scanAvdanyuLocalRoots([]avdanyuLocalRoot{{Name: "NAS", Path: root}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(files) != len(want) || strings.Join(codes, ",") != strings.Join(want, ",") {
+		t.Fatalf("release-marker scan returned files=%+v codes=%v", files, codes)
+	}
+}
+
 func TestAvdanyuLocalNFOIdentifiesUnnamedVideo(t *testing.T) {
 	root := t.TempDir()
 	dir := filepath.Join(root, "untitled")
@@ -208,6 +229,10 @@ func TestAvdanyuLocalPresenceCodePreservesAmbiguousSuffix(t *testing.T) {
 		{"ABC-001CH.webm", "ABC-001CH"},
 		{"ABC-001-LTX.mp4", "ABC-001-LTX"},
 		{"ABC-001-LTX.ts", "ABC-001-LTX"},
+		{"ABF-029-LTX.strm", "ABF-029-LTX"},
+		{"ABF-030-LTX-C.strm", "ABF-030-LTX-C"},
+		{"ABF-030-C-LTX.strm", "ABF-030-C-LTX"},
+		{"ABF-030-C.strm", "ABF-030-C"},
 		{"ABC-001-CD1.mp4", "ABC-001"},
 	} {
 		if got := avdanyuPresenceCode(test.name); got != test.want {

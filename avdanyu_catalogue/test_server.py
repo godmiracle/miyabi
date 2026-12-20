@@ -99,6 +99,75 @@ class CatalogueTest(unittest.TestCase):
         self.assertNotEqual(strict_code_key("ABC-001A"), strict_code_key("ABC-001"))
         self.assertEqual(strict_code_key("FC2-PPV-123"), strict_code_key("FC2-123"))
         self.assertNotEqual(strict_code_key("060326-001"), strict_code_key("060326-01"))
+        self.assertEqual(strict_code_key("ABC-001-LTX-C"), strict_code_key("abc-1-ltx-c"))
+        self.assertEqual(strict_code_key("ABC-001-C"), strict_code_key("abc-1-c"))
+        self.assertNotEqual(strict_code_key("ABC-001-LTX"), strict_code_key("ABC-001"))
+
+    def test_local_release_markers_fall_back_to_base_code(self):
+        for code in (
+            "ABC-001-C", "ABC-001-LTX", "abc-001-ltx-c", "ABC-001-C-LTX",
+            "ABC_001_LTX_C", "ABC-001C", "ABC-001CH", "ABC-001LTX",
+            "ABC-001-LTX-CHS", "ABC-001-CHT",
+            "ABC-001-CD1-LTX-C", "ABC-001-DISC2-C", "ABC-001-PART3-LTX",
+            "ABC-001-HD1080-LTX-C", "ABC-001-UHD-C",
+        ):
+            with self.subTest(code=code):
+                page = self.catalogue.list_works(local_codes=(code,), only_local=True)
+                self.assertEqual(page["total"], 1)
+                self.assertEqual(page["items"][0]["code"], "ABC-001")
+                self.assertEqual(self.catalogue.local_report((code,))["unmatched"], [])
+
+    def test_local_release_marker_fallback_keeps_unknown_suffixes_and_prefixes(self):
+        codes = ("ABC-001A", "ABC-001-A", "ABC-001-UNKNOWN", "259ABC-001-LTX", "MISSING-999-LTX-C")
+        page = self.catalogue.list_works(local_codes=codes, only_local=True)
+        self.assertEqual(page["total"], 0)
+        self.assertCountEqual(self.catalogue.local_report(codes)["unmatched"], codes)
+
+    def test_local_release_marker_prefers_most_specific_matching_code(self):
+        for code, indexed in (
+            ("ABC-001-LTX-C", "abc-001-ltx-c"),
+            ("ABC-001-LTX-C", "abc-001-ltx"),
+            ("ABC-001-LTX-C", "abc-1-ltx-c"),
+            ("ABC-001-LTX-C", "abc-1-ltx"),
+            ("ABC-001-C", "abc-1-c"),
+            ("ABC-001-CD1-LTX-C", "abc-1-cd1-ltx"),
+            ("ABC-001C", "abc-001c"),
+        ):
+            with self.subTest(code=code, indexed=indexed):
+                parent = Path(tempfile.mkdtemp(prefix="miyabi-local-exact-variant-test-"))
+                for name in ("avdanyu.db", "avdanyu-index.db"):
+                    shutil.copyfile(self.data_dir / name, parent / name)
+                with sqlite3.connect(parent / "avdanyu-index.db") as conn:
+                    conn.execute("UPDATE work_codes SET code_token = ? WHERE work_id = 2", (indexed,))
+                catalogue = Catalogue(parent)
+                page = catalogue.list_works(local_codes=(code,), only_local=True)
+                self.assertEqual(page["total"], 1)
+                self.assertEqual(page["items"][0]["id"], catalogue.get_work(2)["id"])
+
+    def test_local_release_marker_fallback_preserves_ambiguity(self):
+        parent = Path(tempfile.mkdtemp(prefix="miyabi-local-variant-ambiguous-test-"))
+        for name in ("avdanyu.db", "avdanyu-index.db"):
+            shutil.copyfile(self.data_dir / name, parent / name)
+        with sqlite3.connect(parent / "avdanyu-index.db") as conn:
+            conn.execute("UPDATE work_codes SET code_token = ? WHERE work_id = 2", ("abc-001",))
+        catalogue = Catalogue(parent)
+        code = "ABC-001-LTX-C"
+        page = catalogue.list_works(local_codes=(code,), only_local=True)
+        self.assertEqual(page["total"], 0)
+        self.assertEqual(catalogue.local_report((code,))["ambiguous"], [code])
+
+    def test_local_release_marker_does_not_skip_more_specific_ambiguity(self):
+        parent = Path(tempfile.mkdtemp(prefix="miyabi-local-variant-specific-ambiguous-test-"))
+        for name in ("avdanyu.db", "avdanyu-index.db"):
+            shutil.copyfile(self.data_dir / name, parent / name)
+        with sqlite3.connect(parent / "avdanyu-index.db") as conn:
+            conn.executemany("INSERT INTO work_codes VALUES (?, ?, ?)", [
+                (1, "abc-001-ltx", "unused"), (2, "abc-1-ltx", "unused"),
+            ])
+        catalogue = Catalogue(parent)
+        code = "ABC-001-LTX-C"
+        self.assertEqual(catalogue.list_works(local_codes=(code,), only_local=True)["total"], 0)
+        self.assertEqual(catalogue.local_report((code,))["ambiguous"], [code])
 
     def test_local_matches_fc2_and_padded_suffix_variants(self):
         parent = Path(tempfile.mkdtemp(prefix="miyabi-local-variants-test-"))
@@ -381,7 +450,7 @@ class CatalogueTest(unittest.TestCase):
             with urllib.request.urlopen(base + "/api/avdanyu/works?code=ABC-001&genre=Drama&cast=1v1&page_size=200") as response:
                 result = json.load(response)
                 self.assertEqual((result["total"], result["page_size"]), (1, 200))
-            local_data = json.dumps({"local_codes": ["ABC-001", "MISSING-999"]}).encode()
+            local_data = json.dumps({"local_codes": ["ABC-001-LTX-C", "MISSING-999"]}).encode()
             local_request = urllib.request.Request(base + "/api/avdanyu/works?only_local=1", data=local_data, method="POST")
             with urllib.request.urlopen(local_request) as response:
                 result = json.load(response)
