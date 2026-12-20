@@ -41,11 +41,18 @@ func (index *avdanyuLocalIndex) openMedia(ctx context.Context, id string) (*os.F
 			break
 		}
 	}
+	if selected.ID == "" {
+		trailers, valid := index.trailersForGeneration(status.Generation)
+		if !valid { return nil, avdanyuLocalFile{}, errAvdanyuMediaUnavailable }
+		for _, file := range trailers {
+			if file.ID == id && file.Code != "" && file.ScanIssue == "" { selected = file; break }
+		}
+	}
 	if selected.ID == "" || !filepath.IsLocal(filepath.FromSlash(selected.Path)) {
 		return nil, avdanyuLocalFile{}, errAvdanyuMediaNotFound
 	}
 	index.mu.RLock()
-	if !index.ready || index.failed || index.running || index.rootsKey != key || index.generation != status.Generation || len(roots) != len(index.rootInfos) {
+	if !index.ready || index.rootsKey != key || index.generation != status.Generation || len(roots) != len(index.rootInfos) {
 		index.mu.RUnlock()
 		return nil, avdanyuLocalFile{}, errAvdanyuMediaUnavailable
 	}

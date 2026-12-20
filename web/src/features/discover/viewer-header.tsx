@@ -23,8 +23,8 @@ export function ViewerHeader({
 
   return (
     <header className="avd-header">
-      <Link to="/discover" search={{ source: 'local' }} className="avd-logo">
-        <FilmIcon size={17} aria-hidden="true" /><span>avdanyu</span>wiki
+      <Link to="/" search={{}} className="avd-logo">
+        <FilmIcon size={17} aria-hidden="true" /><span>AV</span> Atlas
       </Link>
       {children}
       <div className="avd-header-spacer" />
@@ -32,7 +32,7 @@ export function ViewerHeader({
         {onHome ? (
           <button type="button" className="avd-button active" onClick={onHome}>全部</button>
         ) : (
-          <Link to="/discover" search={{ source: 'local' }} className="avd-button">全部作品</Link>
+          <Link to="/" search={{}} className="avd-button">全部作品</Link>
         )}
       </div>
       {stat ? <span className="avd-header-stat">{stat}</span> : null}

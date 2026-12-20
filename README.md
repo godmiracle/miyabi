@@ -1,10 +1,10 @@
-# Miyabi
+# AV Atlas
 
 A one-stop Jav management platform supporting 115, Guangya, PikPak, and Emby.
 
 Miyabi also supports local media scraping and subscriptions, and can serve as an underlying service for Emby and Jellyfin.
 
-This fork adds an avdanyu-based local catalogue for browsing a poster wall from SQLite data on a NAS. Video playback and automatic catalogue updates are not part of this integration yet.
+AV Atlas uses an avdanyu-based local catalogue to browse a poster wall from SQLite data on a NAS. It supports matched local videos, STRM playback and local trailers; automatic catalogue updates are not implemented yet.
 
 [Telegram Channel](https://t.me/miyabi_cn) | [中文](README_CN.md)
 

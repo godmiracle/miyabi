@@ -73,10 +73,11 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 		}
 		var requestBody io.Reader
 		var files []avdanyuLocalFile
+		var localTrailers []avdanyuLocalFile
 		var scanGeneration uint64
 		onlyLocal := c.Query("only_local") == "1"
 		localError := ""
-		if requestPath == "/works" || requestPath == "/local-report" || filesPath {
+		if (requestPath == "/works" && (onlyLocal || c.Query("include_local") != "0")) || requestPath == "/local-report" || filesPath {
 			status, codes, snapshotFiles := local.snapshot(c.Request.Context())
 			if status.State != "ready" && (onlyLocal || requestPath == "/local-report" || filesPath) {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": status.Message})
@@ -84,6 +85,21 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 			}
 			if status.State == "ready" {
 				scanGeneration = status.Generation
+				if filesPath {
+					var valid bool
+					localTrailers, valid = local.trailersForGeneration(scanGeneration)
+					if !valid {
+						c.JSON(http.StatusConflict, gin.H{"error": "本地扫描结果已变化，请重新加载作品详情。"})
+						return
+					}
+					merged := append([]string(nil), codes...)
+					seen := make(map[string]bool, len(merged))
+					for _, code := range merged { seen[code] = true }
+					for _, item := range localTrailers {
+						if item.Code != "" && !seen[item.Code] { merged = append(merged, item.Code); seen[item.Code] = true }
+					}
+					codes = merged
+				}
 				body, err := json.Marshal(gin.H{"local_codes": codes})
 				if err != nil || len(body) > 16<<20 || len(codes) > 200_000 {
 					if onlyLocal || requestPath == "/local-report" || filesPath {
@@ -204,7 +220,13 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 					items = append(items, mediaFile{ID: file.ID, Name: filepath.Base(filepath.FromSlash(file.Path)), Source: file.Source, Path: file.Path})
 				}
 			}
-			c.JSON(http.StatusOK, gin.H{"items": items})
+			previews := make([]mediaFile, 0)
+			for _, file := range localTrailers {
+				if file.ID != "" && codes[file.Code] && file.ScanIssue == "" {
+					previews = append(previews, mediaFile{ID: file.ID, Name: filepath.Base(filepath.FromSlash(file.Path)), Source: file.Source, Path: file.Path})
+				}
+			}
+			c.JSON(http.StatusOK, gin.H{"items": items, "trailers": previews})
 			return
 		}
 		if localError != "" && response.StatusCode == http.StatusOK {

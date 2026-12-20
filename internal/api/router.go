@@ -20,6 +20,7 @@ import (
 
 type Dependencies struct {
 	Logger         *slog.Logger
+	DataDir        string
 	Access         AccessGate
 	Catalogue      CatalogueManager
 	Metadata       MetadataManager
@@ -216,7 +217,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	protected.GET("/discover/movies/:id", discoverMovieHandler(deps.Catalogue))
 	protected.GET("/discover/movies/:id/magnets", discoverMagnetsHandler(deps.Catalogue))
 	protected.POST("/discover/movies/:id/offline", offlineAddHandler(deps.Offline))
-	avdanyuLocal := newAvdanyuLocalIndex(deps.Sources)
+	avdanyuLocal := newAvdanyuLocalIndex(deps.Sources, deps.DataDir)
 	protected.GET("/avdanyu/*path", avdanyuCatalogueHandler(deps.ImageSigner, avdanyuLocal))
 	protected.HEAD("/avdanyu/*path", avdanyuCatalogueHandler(deps.ImageSigner, avdanyuLocal))
 	protected.POST("/avdanyu/*path", avdanyuLocalScanHandler(avdanyuLocal))

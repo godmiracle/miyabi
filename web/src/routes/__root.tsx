@@ -6,7 +6,6 @@ import { AppShell } from '@/components/app-shell'
 import { AccessGate } from '@/features/access-gate/access-gate'
 import { LibraryPlayerDialogProvider } from '@/features/library/player-dialog-lazy'
 import { MovieDetailDialogProvider } from '@/features/movie-detail/dialog'
-import { resolveDiscoverSource } from '@/features/discover/local-search'
 import { isLoginPath } from '@/lib/redirect'
 import { ThemeSync, ViewerThemeSync } from '@/stores/theme'
 
@@ -27,7 +26,8 @@ export const Route = createRootRouteWithContext<RouterContext>()({
 
 function RootLayout() {
   const localViewer = useRouterState({
-    select: state => state.location.pathname === '/discover' && resolveDiscoverSource(state.location.search) === 'local'
+    select: state => state.location.pathname === '/' &&
+      ![true, 'true', '1'].includes(state.location.search.library as boolean | string)
   })
   return (
     <>

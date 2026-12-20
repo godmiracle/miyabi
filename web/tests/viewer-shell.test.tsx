@@ -24,7 +24,7 @@ vi.mock('@/features/tasks/task-notifications', () => ({ TaskNotifications: () =>
 
 test('viewer header keeps the local catalogue and all original feature entrances', () => {
   const html = renderToStaticMarkup(<ViewerHeader onHome={() => {}} onSwitchSource={() => {}} />)
-  assert.match(html, /avdanyu/)
+  assert.match(html, /AV.*Atlas/)
   assert.match(html, /工具箱/)
   assert.match(html, /JavDB 探索/)
   for (const route of ['/', '/movies', '/actors', '/subscriptions', '/search', '/history', '/settings']) {

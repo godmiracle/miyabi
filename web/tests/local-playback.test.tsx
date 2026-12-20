@@ -2,10 +2,11 @@ import assert from 'node:assert/strict'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, test, vi } from 'vitest'
 
-import { LocalPlayback } from '@/features/discover/local-playback'
+import { LocalPlayback, playbackKindFor } from '@/features/discover/local-playback'
 
 const fixture = vi.hoisted(() => ({
   items: [] as { id: string; name: string; source: string; path: string }[],
+  trailers: [] as { id: string; name: string; source: string; path: string }[],
   error: false,
   pending: false,
   trailer: 'missing' as 'available' | 'missing' | 'unavailable' | 'unsupported'
@@ -15,7 +16,7 @@ vi.mock('@/api/client', () => ({ apiGet: vi.fn(), describeApiError: () => '获�
 vi.mock('@tanstack/react-query', () => ({
   useQuery: ({ queryKey }: { queryKey: string[] }) => queryKey[1] === 'trailer'
     ? { data: { state: fixture.trailer }, isError: false, isPending: false, refetch: vi.fn() }
-    : { data: { items: fixture.items }, isError: fixture.error, isPending: fixture.pending, refetch: vi.fn() },
+    : { data: { items: fixture.items, trailers: fixture.trailers }, isError: fixture.error, isPending: fixture.pending, refetch: vi.fn() },
   useMutation: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false, isError: false })
 }))
 
@@ -26,7 +27,7 @@ const render = (revision?: string, localUnconfigured = false) => renderToStaticM
   </LocalPlayback>
 )
 
-beforeEach(() => { fixture.items = []; fixture.error = false; fixture.pending = false; fixture.trailer = 'missing' })
+beforeEach(() => { fixture.items = []; fixture.trailers = []; fixture.error = false; fixture.pending = false; fixture.trailer = 'missing' })
 
 test('no scan shows the poster and keeps playback unavailable', () => {
   fixture.items = [file('ABC-001.strm', 'a')]
@@ -91,4 +92,27 @@ test('missing and failed trailer checks never display a fake poster action', () 
   const html = render('1:time')
   assert.match(html, /预告片检查暂不可用/)
   assert.doesNotMatch(html, /class="avd-poster-play"/)
+})
+
+test('a trailer inside the matched work folder takes priority over online preview', () => {
+  fixture.items = [{ id: 'main', name: 'ABF-001-LTX-C.strm', source: 'NAS', path: 'ABF-001-LTX-C/ABF-001-LTX-C.strm' }]
+  fixture.trailers = [{ id: 'preview', name: 'trailer.mp4', source: 'NAS', path: 'ABF-001-LTX-C/trailers/trailer.mp4' }]
+  fixture.trailer = 'missing'
+  const html = render('1:time')
+  assert.match(html, /本地预告/)
+  assert.match(html, /aria-label="播放正片"/)
+  assert.match(html, /检查在线预告/)
+})
+
+test('a local trailer can be the poster action without a local main file', () => {
+  fixture.trailers = [{ id: 'preview', name: 'trailer.mp4', source: 'NAS', path: 'ABF-001/trailers/trailer.mp4' }]
+  const html = render('1:time')
+  assert.match(html, /aria-label="播放预告片"/)
+  assert.match(html, /本地预告/)
+  assert.doesNotMatch(html, /aria-label="播放正片"/)
+})
+
+test('local MP4 trailers ignore a previously selected HLS mode', () => {
+  assert.equal(playbackKindFor('hls', { kind: 'video', local: true, trailer: true }), 'video')
+  assert.equal(playbackKindFor('hls', { kind: 'video', local: true, trailer: false }), 'hls')
 })

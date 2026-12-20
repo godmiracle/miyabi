@@ -5,7 +5,7 @@ import { beforeEach, test, vi } from 'vitest'
 
 import { LocalDiscoverPage } from '@/features/discover/local-page'
 
-const fixture = vi.hoisted(() => ({ state: 'ready', hasLocal: true, statusError: false }))
+const fixture = vi.hoisted(() => ({ state: 'ready', hasLocal: true, statusError: false, stale: false, scanning: false }))
 vi.mock('@/stores/theme', () => ({ useTheme: () => ({ resolvedTheme: 'light' }) }))
 vi.mock('@/api/client', () => ({ apiGet: vi.fn(), apiPost: vi.fn(), describeApiError: () => '请求失败' }))
 vi.mock('@/components/media-image', () => ({ MediaImage: () => <div /> }))
@@ -16,7 +16,7 @@ vi.mock('@tanstack/react-query', () => ({
   useMutation: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
   useQuery: ({ queryKey }: { queryKey: unknown[] }) => {
     if (queryKey[1] === 'local-status') return {
-      data: { state: fixture.state, files: 1, unidentified: 0, skipped_links: 0, generation: 1 },
+      data: { state: fixture.state, files: 1, unidentified: 0, skipped_links: 0, generation: 1, stale: fixture.stale, scanning: fixture.scanning },
       isError: fixture.statusError, refetch: vi.fn()
     }
     if (queryKey[1] === 'works') return {
@@ -31,7 +31,7 @@ vi.mock('@tanstack/react-query', () => ({
   }
 }))
 
-beforeEach(() => { fixture.state = 'ready'; fixture.hasLocal = true; fixture.statusError = false })
+beforeEach(() => { fixture.state = 'ready'; fixture.hasLocal = true; fixture.statusError = false; fixture.stale = false; fixture.scanning = false })
 
 test('ready viewer shows the local-only control and matched badge', () => {
   const html = renderToStaticMarkup(<LocalDiscoverPage search={{ onlyLocal: true }} onSwitchSource={() => {}} onSearchChange={() => {}} />)
@@ -58,4 +58,13 @@ test('a status failure hides cached local badges and offers retry', () => {
   assert.match(html, /无法读取本地扫描状态/)
   assert.match(html, /重试状态/)
   assert.doesNotMatch(html, /class="avd-local-badge"/)
+})
+
+test('a restored snapshot stays visible while background verification runs', () => {
+  fixture.stale = true
+  fixture.scanning = true
+  const html = renderToStaticMarkup(<LocalDiscoverPage search={{ onlyLocal: true }} onSwitchSource={() => {}} onSearchChange={() => {}} />)
+  assert.match(html, /后台校验中/)
+  assert.match(html, /class="avd-local-badge"/)
+  assert.doesNotMatch(html, /正在检查本地目录/)
 })

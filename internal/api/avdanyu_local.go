@@ -50,6 +50,10 @@ type avdanyuLocalStatus struct {
 	ScannedAt    string `json:"scanned_at,omitempty"`
 	Generation   uint64 `json:"generation"`
 	Message      string `json:"message,omitempty"`
+	Stale        bool   `json:"stale,omitempty"`
+	Scanning     bool   `json:"scanning,omitempty"`
+	ScanError    bool   `json:"scan_error,omitempty"`
+	CacheError   bool   `json:"cache_error,omitempty"`
 }
 
 // avdanyuLocalIndex is separate from the media library: it never opens STRM
@@ -62,15 +66,25 @@ type avdanyuLocalIndex struct {
 	ready        bool
 	failed       bool
 	files        []avdanyuLocalFile
+	trailers     []avdanyuLocalFile
 	codes        []string
 	rootInfos    []os.FileInfo
 	skippedLinks int
 	scannedAt    time.Time
 	generation   uint64
+	stale        bool
+	cacheError   bool
+	cachePath    string
+	restoreOnce  sync.Once
+	persistMu    sync.Mutex
 }
 
-func newAvdanyuLocalIndex(sources SourceManager) *avdanyuLocalIndex {
-	return &avdanyuLocalIndex{sources: sources}
+func newAvdanyuLocalIndex(sources SourceManager, dataDirs ...string) *avdanyuLocalIndex {
+	index := &avdanyuLocalIndex{sources: sources}
+	if len(dataDirs) > 0 && strings.TrimSpace(dataDirs[0]) != "" {
+		index.cachePath = filepath.Join(dataDirs[0], "av-atlas-local-snapshot.json")
+	}
+	return index
 }
 
 func (index *avdanyuLocalIndex) localRoots(ctx context.Context) ([]avdanyuLocalRoot, string, error) {
@@ -112,15 +126,16 @@ func (index *avdanyuLocalIndex) snapshot(ctx context.Context) (avdanyuLocalStatu
 	if len(roots) == 0 {
 		return avdanyuLocalStatus{State: "unconfigured", Message: "请先挂载本地媒体目录，或在设置中添加并启用本地来源。"}, nil, nil
 	}
+	index.restoreOnce.Do(func() { index.restoreSnapshot(roots, key) })
 	index.mu.RLock()
 	defer index.mu.RUnlock()
-	if index.running {
+	if index.running && !index.ready {
 		return avdanyuLocalStatus{State: "scanning", Message: "正在扫描本地文件…"}, nil, nil
 	}
 	if key != index.rootsKey || (!index.ready && !index.failed) {
 		return avdanyuLocalStatus{State: "unscanned", Message: "本地来源尚未扫描或配置已改变。"}, nil, nil
 	}
-	if index.failed {
+	if index.failed && !index.ready {
 		return avdanyuLocalStatus{State: "error", Message: "本地扫描失败，请检查目录挂载和读取权限后重试。"}, nil, nil
 	}
 	currentInfos, err := avdanyuRootInfos(roots)
@@ -135,6 +150,8 @@ func (index *avdanyuLocalIndex) snapshot(ctx context.Context) (avdanyuLocalStatu
 	status := avdanyuLocalStatus{
 		State: "ready", Files: len(index.files), SkippedLinks: index.skippedLinks,
 		ScannedAt: index.scannedAt.Format(time.RFC3339Nano), Generation: index.generation,
+		Stale: index.stale || index.running || index.failed, Scanning: index.running,
+		ScanError: index.failed, CacheError: index.cacheError,
 	}
 	for _, item := range index.files {
 		if item.Code == "" {
@@ -152,10 +169,14 @@ func (index *avdanyuLocalIndex) start(ctx context.Context) error {
 	if len(roots) == 0 {
 		return errors.New("请先挂载本地媒体目录，或在设置中添加并启用本地来源。")
 	}
+	index.restoreOnce.Do(func() { index.restoreSnapshot(roots, key) })
 	index.mu.Lock()
 	if index.running {
 		index.mu.Unlock()
 		return nil
+	}
+	if index.rootsKey != key {
+		index.ready = false
 	}
 	index.running = true
 	index.rootsKey = key
@@ -163,10 +184,11 @@ func (index *avdanyuLocalIndex) start(ctx context.Context) error {
 	go func() {
 		before, scanErr := avdanyuRootInfos(roots)
 		var files []avdanyuLocalFile
+		var trailers []avdanyuLocalFile
 		var codes []string
 		var skipped int
 		if scanErr == nil {
-			files, codes, skipped, scanErr = scanAvdanyuLocalRoots(roots)
+			files, codes, skipped, scanErr = scanAvdanyuLocalRoots(roots, &trailers)
 		}
 		var after []os.FileInfo
 		if scanErr == nil {
@@ -180,27 +202,42 @@ func (index *avdanyuLocalIndex) start(ctx context.Context) error {
 				}
 			}
 		}
-		if scanErr == nil {
-			var nonce [16]byte
-			if _, scanErr = rand.Read(nonce[:]); scanErr == nil {
-				for i := range files {
-					id := sha256.Sum256([]byte(string(nonce[:]) + "\x00" + files[i].RootID + "\x00" + files[i].RootPath + "\x00" + files[i].Path))
-					files[i].ID = hex.EncodeToString(id[:])
-				}
-			}
-		}
+		if scanErr == nil { scanErr = avdanyuAssignFileIDs(files, trailers) }
 		index.mu.Lock()
-		defer index.mu.Unlock()
 		index.running = false
 		index.failed = scanErr != nil
-		index.ready = scanErr == nil
 		if scanErr == nil {
-			index.files, index.codes, index.skippedLinks, index.rootInfos = files, codes, skipped, after
+			index.files, index.codes, index.trailers, index.skippedLinks, index.rootInfos = files, codes, trailers, skipped, after
 			index.scannedAt = time.Now().UTC()
 			index.generation++
+			index.ready = true
+			index.stale = false
+		} else if index.ready {
+			index.stale = true
 		}
+		index.mu.Unlock()
+		if scanErr == nil { index.persistSnapshot() }
 	}()
 	return nil
+}
+
+func avdanyuAssignFileIDs(groups ...[]avdanyuLocalFile) error {
+	var nonce [16]byte
+	if _, err := rand.Read(nonce[:]); err != nil { return err }
+	for _, files := range groups {
+		for i := range files {
+			id := sha256.Sum256([]byte(string(nonce[:]) + "\x00" + files[i].RootID + "\x00" + files[i].RootPath + "\x00" + files[i].Path))
+			files[i].ID = hex.EncodeToString(id[:])
+		}
+	}
+	return nil
+}
+
+func (index *avdanyuLocalIndex) trailersForGeneration(generation uint64) ([]avdanyuLocalFile, bool) {
+	index.mu.RLock()
+	defer index.mu.RUnlock()
+	if !index.ready || index.generation != generation { return nil, false }
+	return index.trailers, true
 }
 
 func avdanyuRootInfos(roots []avdanyuLocalRoot) ([]os.FileInfo, error) {
@@ -230,7 +267,7 @@ func avdanyuRootInfos(roots []avdanyuLocalRoot) ([]os.FileInfo, error) {
 	return infos, nil
 }
 
-func scanAvdanyuLocalRoots(roots []avdanyuLocalRoot) ([]avdanyuLocalFile, []string, int, error) {
+func scanAvdanyuLocalRoots(roots []avdanyuLocalRoot, previews ...*[]avdanyuLocalFile) ([]avdanyuLocalFile, []string, int, error) {
 	var files []avdanyuLocalFile
 	codes, seen := make(map[string]bool), make(map[string]bool)
 	nfoCache := make(map[string]map[string]string)
@@ -259,7 +296,26 @@ func scanAvdanyuLocalRoots(roots []avdanyuLocalRoot) ([]avdanyuLocalFile, []stri
 				skipped++
 				return nil
 			}
-			if entry.IsDir() || !domain.IsMedia(entry.Name()) || avdanyuIsPreview(entry.Name()) || seen[path] {
+			if entry.IsDir() || !domain.IsMedia(entry.Name()) || seen[path] {
+				return nil
+			}
+			if avdanyuIsPreview(entry.Name()) {
+				if len(previews) == 0 || previews[0] == nil || !strings.EqualFold(entry.Name(), "trailer.mp4") || !strings.EqualFold(filepath.Base(filepath.Dir(path)), "trailers") {
+					return nil
+				}
+				workDir := filepath.Base(filepath.Dir(filepath.Dir(path)))
+				if avdanyuHasMultipleCodes(workDir) { return nil }
+				code := avdanyuPresenceCode(workDir)
+				if code == "" || len(code) > 120 { return nil }
+				info, err := entry.Info()
+				if err != nil { return err }
+				if !info.Mode().IsRegular() { return nil }
+				relative, err := filepath.Rel(absolute, path)
+				if err != nil { return err }
+				seen[path] = true
+				*previews[0] = append(*previews[0], avdanyuLocalFile{
+					Source: root.Name, Path: filepath.ToSlash(relative), Code: code, RootID: root.ID, RootPath: root.Path,
+				})
 				return nil
 			}
 			info, err := entry.Info()
@@ -314,6 +370,13 @@ func scanAvdanyuLocalRoots(roots []avdanyuLocalRoot) ([]avdanyuLocalFile, []stri
 		}
 		return files[i].Path < files[j].Path
 	})
+	if len(previews) > 0 && previews[0] != nil {
+		sort.Slice(*previews[0], func(i, j int) bool {
+			a, b := (*previews[0])[i], (*previews[0])[j]
+			if a.Source != b.Source { return a.Source < b.Source }
+			return a.Path < b.Path
+		})
+	}
 	list := make([]string, 0, len(codes))
 	for code := range codes {
 		list = append(list, code)

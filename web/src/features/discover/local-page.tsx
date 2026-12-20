@@ -68,6 +68,10 @@ type LocalStatus = {
   scanned_at?: string
   generation: number
   message?: string
+  stale?: boolean
+  scanning?: boolean
+  scan_error?: boolean
+  cache_error?: boolean
 }
 
 type LocalIssuePage = {
@@ -119,7 +123,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
   const localStatus = useQuery({
     queryKey: ['avdanyu', 'local-status'],
     queryFn: ({ signal }) => apiGet<LocalStatus>('/api/avdanyu/local-status', undefined, signal),
-    refetchInterval: query => query.state.data?.state === 'scanning' ? 1500 : 30_000
+    refetchInterval: query => query.state.data?.state === 'scanning' || query.state.data?.scanning ? 1500 : 30_000
   })
   const scanLocal = useMutation({
     mutationFn: () => apiPost('/api/avdanyu/local-scan'),
@@ -127,11 +131,14 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
   })
   const autoScanStarted = useRef(false)
   useEffect(() => {
-    if (localStatus.data?.state === 'ready') autoScanStarted.current = false
-    if (localStatus.isError || localStatus.data?.state !== 'unscanned' || autoScanStarted.current) return
+    const status = localStatus.data
+    if (status?.state === 'ready' && !status.stale && !status.scanning) autoScanStarted.current = false
+    const needsScan = status?.state === 'unscanned' ||
+      (status?.state === 'ready' && status.stale && !status.scanning && !status.scan_error)
+    if (localStatus.isError || !needsScan || autoScanStarted.current) return
     autoScanStarted.current = true
     scanLocal.mutate()
-  }, [localStatus.data?.state, localStatus.isError, scanLocal.mutate])
+  }, [localStatus.data?.state, localStatus.data?.stale, localStatus.data?.scanning, localStatus.data?.scan_error, localStatus.isError, scanLocal.mutate])
   const localReady = !localStatus.isError && localStatus.data?.state === 'ready'
   const localRevision = localReady ? `${localStatus.data?.generation ?? 0}:${localStatus.data?.scanned_at ?? ''}` : undefined
   const page = search.page ?? 1
@@ -141,21 +148,28 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
   const advancedFilterCount = LOCAL_FILTER_KEYS.filter(key => key !== 'q' && draft[key].trim()).length + (search.cast ? 1 : 0)
   const filterKey = JSON.stringify({
     filters: committedFilters, year: search.year, person: search.person, cast: search.cast,
-    order: search.order, seed: search.seed, size: pageSize, onlyLocal: search.onlyLocal,
-    localState: localStatus.isError ? 'error' : localStatus.data?.state,
-    localGeneration: localRevision
+    order: search.order, seed: search.seed, size: pageSize, onlyLocal: search.onlyLocal
   })
+  const workParams = {
+    q: search.q, code: search.code, director: search.director, actress: search.actress,
+    actor: search.actor, maker: search.maker, label: search.label, series: search.series,
+    genre: search.genre, year: search.year, person: search.person, cast: search.cast,
+    order: search.order, seed: search.seed, page, page_size: pageSize,
+    only_local: search.onlyLocal ? '1' : undefined
+  }
   const works = useQuery({
-    queryKey: ['avdanyu', 'works', filterKey, page],
+    queryKey: ['avdanyu', 'works', filterKey, page, search.onlyLocal ? localRevision : undefined],
     queryFn: ({ signal }) => apiGet<LocalWorkPage>('/api/avdanyu/works', {
-      q: search.q, code: search.code, director: search.director, actress: search.actress,
-      actor: search.actor, maker: search.maker, label: search.label, series: search.series,
-      genre: search.genre, year: search.year, person: search.person, cast: search.cast,
-      order: search.order, seed: search.seed, page, page_size: pageSize,
-      only_local: search.onlyLocal ? '1' : undefined
+      ...workParams, include_local: search.onlyLocal ? undefined : '0'
     }, signal),
     enabled: !search.onlyLocal || localReady,
     placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === filterKey ? previous : undefined,
+    staleTime: 60_000
+  })
+  const localWorks = useQuery({
+    queryKey: ['avdanyu', 'local-works', filterKey, page, localRevision],
+    queryFn: ({ signal }) => apiGet<LocalWorkPage>('/api/avdanyu/works', workParams, signal),
+    enabled: !search.onlyLocal && localReady && Boolean(works.data) && !works.isError,
     staleTime: 60_000
   })
 
@@ -177,7 +191,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
 
   function clearFilters() {
     setDraft(filterValues({}))
-    onSearchChange({ ...emptyFilters(), person: undefined, cast: undefined, onlyLocal: undefined, page: undefined })
+    onSearchChange({ ...emptyFilters(), person: undefined, year: undefined, cast: undefined, onlyLocal: undefined, order: undefined, seed: undefined, page: undefined })
   }
 
   function showPerson(person: LocalPerson) {
@@ -192,6 +206,9 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
   }
 
   const years = works.data?.years ?? []
+  const localData = search.onlyLocal ? works.data : localWorks.data
+  const localMatchError = localData?.local_error || (!search.onlyLocal && localWorks.isError ? describeApiError(localWorks.error) : '')
+  const localIDs = new Set((localData?.items ?? []).filter(item => item.local).map(item => item.id))
   const catalogueTotal = works.data?.catalogue_total ?? works.data?.total
   const stat = works.data
     ? works.data.total === catalogueTotal
@@ -214,7 +231,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
       </ViewerHeader>
 
       <main className="avd-main">
-        <h1 className="avd-sr-only">本地作品查看器</h1>
+        <h1 className="avd-sr-only">AV Atlas 作品墙</h1>
         <form className="avd-toolbar" onSubmit={applyFilters}>
           {FILTER_FIELDS.filter(field => field.key === 'q').map(field => (
             <label className={`avd-search-field ${field.style ?? ''}`} key={field.key} title={field.title}>
@@ -275,17 +292,19 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
             <input
               type="checkbox"
               checked={Boolean(search.onlyLocal)}
-              disabled={(!localReady || Boolean(works.data?.local_error)) && !search.onlyLocal}
+              disabled={(!localReady || Boolean(localMatchError)) && !search.onlyLocal}
               onChange={event => onSearchChange({ onlyLocal: event.target.checked ? true : undefined, page: undefined })}
             />
             只看本地
           </label>
           <button type="button" className="avd-button avd-mobile-control" aria-expanded={localStatusOpen}
             aria-controls="avd-local-status" onClick={() => setLocalStatusOpen(value => !value)}>
-            {localStatus.isError || works.data?.local_error ? '本地状态异常' :
-              localStatus.data?.state === 'error' || scanLocal.isError ? '本地扫描失败' :
+            {localStatus.isError || localMatchError ? '本地状态异常' : localStatus.data?.cache_error ? '快照保存失败' :
+              localStatus.data?.state === 'error' || localStatus.data?.scan_error || scanLocal.isError ? '本地扫描失败' :
                 localStatus.data?.state === 'unconfigured' ? '未配置本地目录' :
-                  localStatus.data?.state === 'scanning' || scanLocal.isPending ? '扫描中…' : '本地状态'}
+                  localStatus.data?.scanning ? '上次结果·校验中' :
+                    localStatus.data?.state === 'scanning' || scanLocal.isPending ? '扫描中…' :
+                      search.onlyLocal && works.isPlaceholderData ? '本地结果更新中' : localStatus.data?.stale ? '上次扫描结果' : '本地状态'}
           </button>
           <span className="avd-stat" aria-live="polite">{stat}</span>
         </form>
@@ -293,19 +312,20 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
         <div id="avd-local-status" className={`avd-local-status ${localStatusOpen ? 'is-open' : ''}`} aria-live="polite">
           <span>
             {localStatus.isError ? '无法读取本地扫描状态。' : !localStatus.data ? '正在检查本地目录…' :
-              localReady ? `上次扫描 ${(localStatus.data?.files ?? 0).toLocaleString()} 个文件 · 已匹配 ${works.data?.local_summary?.matched?.toLocaleString() ?? '…'} 部作品${localStatus.data?.scanned_at ? ` · ${new Date(localStatus.data.scanned_at).toLocaleString()}` : ''}` :
+              localReady ? `上次扫描 ${(localStatus.data?.files ?? 0).toLocaleString()} 个文件 · 已匹配 ${localData?.local_summary?.matched?.toLocaleString() ?? '…'} 部作品${localStatus.data?.scanned_at ? ` · ${new Date(localStatus.data.scanned_at).toLocaleString()}` : ''}${localStatus.data?.scanning ? ' · 后台校验中' : localStatus.data?.scan_error ? ' · 校验失败，显示上次结果' : localStatus.data?.stale ? ' · 上次结果待校验' : search.onlyLocal && works.isPlaceholderData ? ' · 结果更新中' : ''}` :
                 localStatus.data.message}
             {localReady && localStatus.data?.skipped_links ? ` · 跳过 ${localStatus.data.skipped_links} 个符号链接` : ''}
           </span>
           {localStatus.data && !localStatus.isError && localStatus.data.state !== 'unconfigured' ? (
-            <button type="button" className="avd-button" disabled={scanLocal.isPending || localStatus.data?.state === 'scanning'} onClick={() => scanLocal.mutate()}>
-              {localStatus.data?.state === 'scanning' || scanLocal.isPending ? '正在扫描…' : '扫描本地'}
+            <button type="button" className="avd-button" disabled={scanLocal.isPending || localStatus.data?.state === 'scanning' || localStatus.data?.scanning} onClick={() => scanLocal.mutate()}>
+              {localStatus.data?.state === 'scanning' || localStatus.data?.scanning || scanLocal.isPending ? '正在扫描…' : '扫描本地'}
             </button>
           ) : null}
           {localReady ? <button type="button" className="avd-button" onClick={() => setIssuesOpen(true)}>待匹配文件</button> : null}
           {localStatus.isError ? <button type="button" className="avd-button" onClick={() => void localStatus.refetch()}>重试状态</button> : null}
-          {localReady && works.data?.local_error ? <span role="alert">{works.data.local_error}</span> : null}
-          {localReady && works.data?.local_error ? <button type="button" className="avd-button" onClick={() => void works.refetch()}>重试匹配</button> : null}
+          {localReady && localMatchError ? <span role="alert">{localMatchError}</span> : null}
+          {localReady && localMatchError ? <button type="button" className="avd-button" onClick={() => void (search.onlyLocal ? works.refetch() : localWorks.refetch())}>重试匹配</button> : null}
+          {localReady && localStatus.data?.cache_error ? <span role="alert">快照保存失败，重启后需要重新扫描；请检查数据卷权限。</span> : null}
           {scanLocal.isError ? <span role="alert">{describeApiError(scanLocal.error)}</span> : null}
         </div>
 
@@ -345,7 +365,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
               <div className="avd-card-poster">
                 <MediaImage source={work.cover} alt="" width={600} className="object-cover" />
                 {work.published_date || work.date ? <span className="avd-date">{work.published_date || work.date}</span> : null}
-                {localReady && work.local ? <span className="avd-local-badge">本地</span> : null}
+                {localReady && localIDs.has(work.id) ? <span className="avd-local-badge">本地</span> : null}
               </div>
               <div className="avd-card-info">
                 <div className="avd-card-title">{work.original_title || work.title || work.code}</div>

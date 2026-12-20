@@ -92,8 +92,7 @@ test('an external login redirect falls back to the local viewer', async () => {
 
   await router.navigate({ to: '/login', search: { redirect: '//evil.example' } })
 
-  assert.equal(router.state.location.pathname, '/discover')
-  assert.equal(router.state.location.search.source, 'local')
+  assert.equal(router.state.location.pathname, '/')
 })
 
 test('the previous library remains accessible from the toolbox', async () => {
@@ -107,13 +106,22 @@ test('the previous library remains accessible from the toolbox', async () => {
   assert.equal(router.state.location.search.library, true)
 })
 
-test('the default entry redirects to the local viewer', async () => {
+test('the default entry stays at the root for the local viewer', async () => {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   vi.stubGlobal('fetch', authFetch(granted))
   const router = routerFor(queryClient)
 
   await router.navigate({ to: '/' })
 
-  assert.equal(router.state.location.pathname, '/discover')
-  assert.equal(router.state.location.search.source, 'local')
+  assert.equal(router.state.location.pathname, '/')
+  assert.equal(router.state.location.search.source, undefined)
+})
+
+test('local-only filter stays on the root address', async () => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  vi.stubGlobal('fetch', authFetch(granted))
+  const router = routerFor(queryClient)
+  await router.navigate({ to: '/', search: { onlyLocal: true } })
+  assert.equal(router.state.location.pathname, '/')
+  assert.equal(router.state.location.search.onlyLocal, true)
 })

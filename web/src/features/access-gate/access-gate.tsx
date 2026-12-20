@@ -51,7 +51,7 @@ export function AccessGate({ children }: PropsWithChildren) {
       <Card className="w-full max-w-sm">
         <CardHeader className="text-center">
           <FilmIcon aria-hidden="true" className="mx-auto mb-2 size-10 text-primary" />
-          <CardTitle>访问 avdanyu wiki</CardTitle>
+          <CardTitle>访问 AV Atlas</CardTitle>
           <CardDescription>请输入部署时配置的访问密码</CardDescription>
         </CardHeader>
         <CardContent>

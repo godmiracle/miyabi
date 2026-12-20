@@ -289,6 +289,7 @@ func New(ctx context.Context, cfg *config.Config, logger *slog.Logger) (_ *App, 
 
 	router := api.NewRouter(api.Dependencies{
 		Logger:         logger,
+		DataDir:        cfg.DataDir,
 		Access:         api.NewAccessGateService(cfg.AccessPassword, ""),
 		Catalogue:      catalogueSvc,
 		Metadata:       metadataSvc,
