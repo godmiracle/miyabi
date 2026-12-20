@@ -179,7 +179,12 @@
 .avd-sr-only { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 @media (max-width: 900px) { .avd-detail-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 650px) {
-  .avd-header { flex-wrap: wrap; }
+  .avd-header { flex-wrap: wrap; gap: 5px; padding: 5px 10px; }
+  .avd-header-spacer { display: none; }
+  .avd-header .avd-logo { gap: 3px; font-size: 15px; }
+  .avd-header select { max-width: 110px; padding: 0 6px; }
+  .avd-header .avd-button { padding: 4px 7px; }
+  .avd-header .avd-toolbox { margin-left: auto; }
   .avd-header-stat { display: none; }
   .avd-header-group.avd-home-group { display: none; }
   .avd-main { gap: 7px; padding: 8px 10px; }
