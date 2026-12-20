@@ -55,7 +55,7 @@ function ServerForm({ config }: { config: ServerConfig }) {
       }}
     >
       <SettingRow
-        title="Miyabi 对外服务地址"
+        title="AV Atlas 对外服务地址"
         description="提供对外的服务地址。留空自动使用局域网 IP"
       >
         <Input

@@ -5,6 +5,7 @@ import { test, vi } from 'vitest'
 
 import { AppShell } from '@/components/app-shell'
 import { ViewerHeader } from '@/features/discover/viewer-header'
+import { ServerAddressSection } from '@/features/settings/server-address-section'
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, children, className }: PropsWithChildren<{ to: string; className?: string }>) => (
@@ -15,6 +16,10 @@ vi.mock('@/stores/theme', () => ({ useTheme: () => ({ resolvedTheme: 'light', se
 vi.mock('@/api/javdb', () => ({
   useJavDBStatus: () => ({ data: { authenticated: true } }),
   javdbStatusLabel: () => 'JavDB 已登录'
+}))
+vi.mock('@/api/server-settings', () => ({
+  useServerConfig: () => ({ data: { public_url: '' } }),
+  useUpdateServerConfig: () => ({})
 }))
 vi.mock('@/components/app-search', () => ({ SearchDialog: () => null }))
 vi.mock('@/components/ui/sonner', () => ({ Toaster: () => null }))
@@ -39,4 +44,10 @@ test('feature pages use the viewer shell rather than the old sidebar', () => {
   assert.match(html, /功能页内容/)
   assert.match(html, /JavDB 已登录/)
   assert.doesNotMatch(html, /data-sidebar|Miyabi/)
+})
+
+test('external access settings use the AV Atlas name', () => {
+  const html = renderToStaticMarkup(<ServerAddressSection />)
+  assert.match(html, /AV Atlas 对外服务地址/)
+  assert.doesNotMatch(html, /Miyabi 对外服务地址/)
 })
