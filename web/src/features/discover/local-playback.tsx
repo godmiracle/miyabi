@@ -8,9 +8,23 @@ const LocalVideo = lazy(() => import('./local-video'))
 type LocalFile = { id: string; name: string; source: string; path: string }
 type PlaybackKind = 'video' | 'hls'
 type PlaybackMode = 'auto' | PlaybackKind
+type TrailerInfo = { state: 'available' | 'missing' | 'unavailable' | 'unsupported'; source?: 'local' | 'online'; kind?: PlaybackKind }
 
 export function playbackKindFor(mode: PlaybackMode, playing: { kind: PlaybackKind; local: boolean; trailer: boolean } | null): PlaybackKind {
   return playing ? (playing.local && !playing.trailer && mode !== 'auto' ? mode : playing.kind) : 'video'
+}
+
+export function trailerKindFor(local: boolean, kind?: PlaybackKind): PlaybackKind {
+  return !local && kind === 'hls' ? 'hls' : 'video'
+}
+
+export async function refreshTrailerKind(refetch: () => Promise<{ data?: TrailerInfo; isError: boolean }>): Promise<PlaybackKind | null> {
+  try {
+    const latest = await refetch()
+    return !latest.isError && latest.data?.state === 'available' ? trailerKindFor(false, latest.data.kind) : null
+  } catch {
+    return null
+  }
 }
 
 export function LocalPlayback({ workId, revision, localUnconfigured, statusMessage, title, links, children }: {
@@ -51,7 +65,7 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
   const probeOnline = onlineRequested || !revision || files.isError || (localKnown && localTrailers.length === 0)
   const trailer = useQuery({
     queryKey: ['avdanyu', 'trailer', workId],
-    queryFn: ({ signal }) => apiGet<{ state: 'available' | 'missing' | 'unavailable' | 'unsupported'; source?: 'local' | 'online' }>(
+    queryFn: ({ signal }) => apiGet<TrailerInfo>(
       `/api/avdanyu/works/${workId}/trailer`, undefined, signal
     ),
     enabled: probeOnline,
@@ -59,6 +73,7 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
     retry: false
   })
   useEffect(() => { playingRef.current = playing }, [playing])
+  useEffect(() => () => { playbackRequest.current++ }, [workId])
   useEffect(() => {
     if (previousRevision.current === revision) return
     previousRevision.current = revision
@@ -90,15 +105,18 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
     else selectRef.current?.focus()
   }
 
-  function playTrailer(online = false) {
+  async function playTrailer(online = false) {
     setPlaybackNotice('')
     if (!online && localTrailers.length > 0 && !localTrailerId) { trailerSelectRef.current?.focus(); return }
     if ((!online && localTrailerId) || onlineAvailable) {
-      playbackRequest.current++
+      const request = ++playbackRequest.current
       start.reset()
       const local = !online && Boolean(localTrailerId)
-      const src = local ? `/api/avdanyu/local-play/${encodeURIComponent(localTrailerId)}` : `/api/avdanyu/works/${workId}/trailer/media`
-      setPlaying({ src, kind: 'video', local, trailer: true })
+      const currentKind = local ? 'video' : await refreshTrailerKind(() => trailer.refetch())
+      if (request !== playbackRequest.current) return
+      if (!currentKind) { setPlaybackNotice('预告来源已变化或暂不可用，请重试。'); return }
+      const src = local ? `/api/avdanyu/local-play/${encodeURIComponent(localTrailerId)}` : `/api/avdanyu/works/${workId}/trailer/media?kind=${currentKind}`
+      setPlaying({ src, kind: currentKind, local, trailer: true })
     }
   }
 
@@ -114,7 +132,7 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
       <span aria-hidden="true">▶</span><span>{items.length > 1 && !fileId ? '选择版本' : '播放正片'}</span>
     </button>
   ) : trailerAvailable ? (
-    <button type="button" className="avd-poster-play" onClick={() => playTrailer()} aria-label="播放预告片">
+    <button type="button" className="avd-poster-play" onClick={() => void playTrailer()} aria-label="播放预告片">
       <span aria-hidden="true">▶</span><span>预告片</span>
     </button>
   ) : trailerPending ? (
@@ -135,12 +153,12 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
             {start.isPending ? '正在准备…' : '▶ 播放正片'}
           </button>
         ) : null}
-        <button className="avd-trailer-button" type="button" disabled={!trailerAvailable} onClick={() => playTrailer()}
+        <button className="avd-trailer-button" type="button" disabled={!trailerAvailable} onClick={() => void playTrailer()}
           title={trailerFailed ? '预告片检查失败，请重试' : trailerPending ? '正在检查预告片' : trailerAvailable ? '播放预告片' : trailerUnsupported ? '该预告来源暂不支持或番号存在歧义' : '当前来源未找到预告片'}>
           {localTrailers.length ? '▷ 本地预告' : trailerPending ? '检查预告…' : trailerFailed ? '预告检查失败' : onlineAvailable ? '▷ 预告片' : trailerUnsupported ? '预告暂不支持' : '未找到预告'}
         </button>
         {(localTrailers.length > 0 || !localKnown) && !onlineRequested ? <button type="button" className="avd-button" onClick={() => setOnlineRequested(true)}>检查在线预告</button> : null}
-        {(localTrailers.length > 0 || !localKnown) && onlineRequested ? <button type="button" className="avd-button" disabled={!onlineAvailable} onClick={() => playTrailer(true)}>
+        {(localTrailers.length > 0 || !localKnown) && onlineRequested ? <button type="button" className="avd-button" disabled={!onlineAvailable} onClick={() => void playTrailer(true)}>
           {trailer.isPending ? '检查在线预告…' : onlineAvailable ? '▷ 在线预告' : '在线预告不可用'}
         </button> : null}
         {links}

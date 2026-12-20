@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, test, vi } from 'vitest'
 
-import { LocalPlayback, playbackKindFor } from '@/features/discover/local-playback'
+import { LocalPlayback, playbackKindFor, refreshTrailerKind, trailerKindFor } from '@/features/discover/local-playback'
 
 const fixture = vi.hoisted(() => ({
   items: [] as { id: string; name: string; source: string; path: string }[],
@@ -131,4 +131,23 @@ test('a local trailer can be the poster action without a local main file', () =>
 test('local MP4 trailers ignore a previously selected HLS mode', () => {
   assert.equal(playbackKindFor('hls', { kind: 'video', local: true, trailer: true }), 'video')
   assert.equal(playbackKindFor('hls', { kind: 'video', local: true, trailer: false }), 'hls')
+})
+
+test('online HLS trailers use the HLS player but local trailers remain MP4', () => {
+  assert.equal(trailerKindFor(false, 'hls'), 'hls')
+  assert.equal(trailerKindFor(false, 'video'), 'video')
+  assert.equal(trailerKindFor(false), 'video')
+  assert.equal(trailerKindFor(true, 'hls'), 'video')
+})
+
+test('playback refreshes the server format instead of using a stale query result', async () => {
+  const refetch = vi.fn().mockResolvedValue({ data: { state: 'available', kind: 'hls' }, isError: false })
+  assert.equal(await refreshTrailerKind(refetch), 'hls')
+  assert.equal(refetch.mock.calls.length, 1)
+  refetch.mockResolvedValueOnce({ data: { state: 'available', kind: 'video' }, isError: false })
+  assert.equal(await refreshTrailerKind(refetch), 'video')
+  refetch.mockResolvedValueOnce({ data: { state: 'unavailable' }, isError: false })
+  assert.equal(await refreshTrailerKind(refetch), null)
+  refetch.mockRejectedValueOnce(new Error('offline'))
+  assert.equal(await refreshTrailerKind(refetch), null)
 })

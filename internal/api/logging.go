@@ -28,12 +28,18 @@ func requestLoggingMiddleware(logger *slog.Logger) gin.HandlerFunc {
 	return sloggin.NewWithConfig(filtered, config)
 }
 
-// Image-heavy endpoints and the log viewer poll are requested repeatedly;
+// Image-heavy endpoints, trailer segments and the log viewer poll are requested repeatedly;
 // successful responses are skipped so they do not each trigger a log file
 // write (which would also invalidate the log tail's ETag). Failures still log.
 func skipSuccessfulHighFrequencyRequests(c *gin.Context) bool {
 	if len(c.Errors) > 0 || c.Writer.Status() >= http.StatusBadRequest {
 		return true
+	}
+	if c.FullPath() == "/api/avdanyu/*path" {
+		trailer := avdanyuTrailerPath.FindStringSubmatch(c.Param("path"))
+		if trailer != nil && strings.HasPrefix(trailer[2], "/asset/") {
+			return false
+		}
 	}
 	switch c.FullPath() {
 	case "/api/image", "/api/library/artwork/:key", "/api/library/movies/:id/previews/:index",

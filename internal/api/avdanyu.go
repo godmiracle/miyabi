@@ -18,7 +18,7 @@ import (
 )
 
 var avdanyuDetailPath = regexp.MustCompile(`^/works/([0-9]+|w1_[0-9a-f]{64})$`)
-var avdanyuTrailerPath = regexp.MustCompile(`^/works/([0-9]+|w1_[0-9a-f]{64})/trailer(/media)?$`)
+var avdanyuTrailerPath = regexp.MustCompile(`^/works/([0-9]+|w1_[0-9a-f]{64})/trailer(/media|/asset/[0-9a-f]{32})?$`)
 
 // avdanyuCatalogueHandler exposes only the catalogue's read-only endpoints.
 // Authentication remains on Miyabi, and no browser credentials are forwarded.

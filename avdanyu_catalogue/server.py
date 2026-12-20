@@ -18,7 +18,7 @@ from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
-from trailers import TrailerService, trailer_codes, trailer_key
+from trailers import TrailerService, dmm_mapped_codes, trailer_codes, trailer_key
 
 
 LOG = logging.getLogger("avdanyu_catalogue")
@@ -569,15 +569,28 @@ class Catalogue:
             work_id = by_stable.get(work_id)
         if work_id is None:
             return ()
-        safe, matches = [], {}
+        safe, derived_codes, matches, coarse_matches = [], [], {}, {}
+        codes = trailer_codes(work)
+        explicit_prefixes = {code_key(code) for code in codes if re.fullmatch(r"(?:h_\d+|\d+)[a-z]+[-_]?\d+", code)}
         with closing(read_only_connection(self.index)) as conn:
-            for code in trailer_codes(work):
+            for code in codes:
                 strict = trailer_key(code)
                 if strict not in matches:
-                    rows = conn.execute("SELECT work_id, code_token FROM work_codes WHERE code_key = ?", (code_key(code),))
+                    rows = list(conn.execute("SELECT work_id, code_token FROM work_codes WHERE code_key = ?", (code_key(code),)))
                     matches[strict] = {row_id for row_id, token in rows if trailer_key(token) == strict}
+                    coarse_matches[code_key(code)] = {row_id for row_id, _ in rows}
                 if matches[strict] == {work_id}:
-                    safe.append(code)
+                    # Only derive a manufacturer CID when the bare number is unique
+                    # even after stripping manufacturer prefixes from the index.
+                    bare = bool(re.fullmatch(r"[a-z]+[-_]?\d+", code))
+                    if bare and coarse_matches[code_key(code)] != {work_id}:
+                        continue
+                    if code not in safe:
+                        safe.append(code)
+                    for candidate in (() if code_key(code) in explicit_prefixes else dmm_mapped_codes(code)):
+                        if candidate not in derived_codes:
+                            derived_codes.append(candidate)
+        safe.extend(candidate for candidate in derived_codes if candidate not in safe)
         if fingerprint != (db_fingerprint(self.source), db_fingerprint(self.index)):
             raise CatalogueError("数据正在更新，请稍后重试。")
         return tuple(safe)
@@ -644,12 +657,12 @@ def make_handler(catalogue):
             self.handle_request()
 
         def do_HEAD(self):
-            if re.fullmatch(r"/api/avdanyu/works/(?:[0-9]+|w1_[0-9a-f]{64})/trailer/media", urlsplit(self.path).path):
+            if re.fullmatch(r"/api/avdanyu/works/(?:[0-9]+|w1_[0-9a-f]{64})/trailer/(?:media|asset/[0-9a-f]{32})", urlsplit(self.path).path):
                 self.handle_request()
             else:
                 self.send_error(405)
 
-        def trailer_media(self, result):
+        def trailer_media(self, result, work_id, asset=False):
             if result["state"] != "available":
                 self.respond(503 if result["state"] == "unavailable" else 404, {"error": "预告片暂不可用。"})
                 return
@@ -697,12 +710,38 @@ def make_handler(catalogue):
                 else:
                     with catalogue.trailers.open_online(result["url"], range_header) as response:
                         media_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
-                        if response.status not in (200, 206) or media_type not in ("video/mp4", "application/octet-stream", "binary/octet-stream"):
-                            catalogue.trailers.invalidate(result["url"])
+                        playlist = (result.get("kind") == "hls" or
+                                    (asset and (urlsplit(result["url"]).path.lower().endswith(".m3u8") or
+                                     media_type in ("application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl", "audio/x-mpegurl"))))
+                        if response.status not in (200, 206):
+                            catalogue.trailers.invalidate(result.get("root_url", result["url"]))
+                            self.respond(503, {"error": "预告片来源未返回视频。"})
+                            return
+                        if playlist:
+                            body = response.read(1024 * 1024 + 1)
+                            if len(body) > 1024 * 1024:
+                                raise ValueError("playlist too large")
+                            final_url = response.geturl()
+                            body = catalogue.trailers.rewrite_hls(str(work_id), body.decode("utf-8-sig"), final_url,
+                                                                 result.get("root_url", result["url"])).encode("utf-8")
+                            self.send_response(200)
+                            self.send_header("Content-Type", "application/vnd.apple.mpegurl")
+                            self.send_header("Content-Length", str(len(body)))
+                            self.send_header("Cache-Control", "private, no-store")
+                            self.send_header("X-Content-Type-Options", "nosniff")
+                            self.end_headers()
+                            headers_sent = True
+                            if self.command != "HEAD":
+                                self.wfile.write(body)
+                            return
+                        video_types = ("video/mp4", "application/octet-stream", "binary/octet-stream")
+                        valid_asset = asset and (media_type.startswith(("video/", "audio/")) or media_type in (*video_types, "text/vtt"))
+                        if not valid_asset and media_type not in video_types:
+                            catalogue.trailers.invalidate(result.get("root_url", result["url"]))
                             self.respond(503, {"error": "预告片来源未返回视频。"})
                             return
                         self.send_response(response.status)
-                        self.send_header("Content-Type", "video/mp4")
+                        self.send_header("Content-Type", media_type if asset else "video/mp4")
                         self.send_header("X-Content-Type-Options", "nosniff")
                         for header in ("Content-Length", "Content-Range", "Accept-Ranges"):
                             value = response.headers.get(header)
@@ -717,8 +756,15 @@ def make_handler(catalogue):
                                 if not chunk:
                                     break
                                 self.wfile.write(chunk)
-            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            except BrokenPipeError:
                 self.close_connection = True
+            except (ConnectionResetError, ConnectionAbortedError):
+                if result["source"] == "online":
+                    catalogue.trailers.invalidate(result.get("root_url", result["url"]))
+                if headers_sent:
+                    self.close_connection = True
+                else:
+                    self.respond(503, {"error": "预告片连接中断，请稍后重试。"})
             except urllib.error.HTTPError as error:
                 if not headers_sent and error.code == 416:
                     self.send_response(416)
@@ -728,13 +774,13 @@ def make_handler(catalogue):
                     self.end_headers()
                 elif not headers_sent:
                     if result["source"] == "online":
-                        catalogue.trailers.invalidate(result["url"])
+                        catalogue.trailers.invalidate(result.get("root_url", result["url"]))
                     self.respond(503, {"error": "预告片暂不可用，请稍后重试。"})
                 else:
                     self.close_connection = True
-            except (OSError, ValueError):
+            except (OSError, ValueError, UnicodeDecodeError):
                 if result["source"] == "online":
-                    catalogue.trailers.invalidate(result["url"])
+                    catalogue.trailers.invalidate(result.get("root_url", result["url"]))
                 if headers_sent:
                     self.close_connection = True
                 else:
@@ -795,6 +841,15 @@ def make_handler(catalogue):
                     )
                     self.respond(200, result)
                     return
+                match = re.fullmatch(r"/api/avdanyu/works/([0-9]+|w1_[0-9a-f]{64})/trailer/asset/([0-9a-f]{32})", request.path)
+                if match:
+                    asset = catalogue.trailers.hls_asset(match.group(1), match.group(2))
+                    if not asset:
+                        self.respond(404, {"error": "预告资源已过期，请重新播放。"})
+                    else:
+                        asset_url, root_url = asset
+                        self.trailer_media({"state": "available", "source": "online", "url": asset_url, "root_url": root_url}, match.group(1), asset=True)
+                    return
                 match = re.fullmatch(r"/api/avdanyu/works/([0-9]+|w1_[0-9a-f]{64})/trailer(/media)?", request.path)
                 if match:
                     work_id = match.group(1)
@@ -806,9 +861,16 @@ def make_handler(catalogue):
                         return
                     result = catalogue.trailers.resolve(work, catalogue.unique_trailer_codes(work_id, work))
                     if match.group(2):
-                        self.trailer_media(result)
+                        requested_kind = parse_qs(request.query, keep_blank_values=True).get("kind", [])
+                        if len(requested_kind) > 1 or (requested_kind and requested_kind[0] not in ("video", "hls")):
+                            self.respond(400, {"error": "预告播放格式无效。"})
+                            return
+                        if result["state"] == "available" and requested_kind and requested_kind[0] != result.get("kind", "video"):
+                            self.respond(409, {"error": "预告来源已变化，请重新播放。"})
+                            return
+                        self.trailer_media(result, work_id)
                     else:
-                        self.respond(200, {key: result[key] for key in ("state", "source") if key in result})
+                        self.respond(200, {key: result[key] for key in ("state", "source", "kind", "provider") if key in result})
                     return
                 match = re.fullmatch(r"/api/avdanyu/works/([0-9]+|w1_[0-9a-f]{64})", request.path)
                 if match:
