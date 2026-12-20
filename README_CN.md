@@ -4,7 +4,7 @@
 
 Miyabi 支持直接对接 115、光鸭、PikPak 和本地影片进行刮削、订阅，也可作为底层服务为 Emby / Jellyfin 提供支持。
 
-本 Fork 增加了基于 avdanyu SQLite 数据的本地作品海报墙，适合部署在 NAS。此数据源的播放对接和自动更新尚未实现。
+本 Fork 增加了基于 avdanyu SQLite 数据的本地作品海报墙，适合部署在 NAS，并支持播放匹配到的本地视频和 STRM。作品数据自动更新尚未实现。
 
 [Telegram Channel](https://t.me/miyabi_cn) | [English](README.md)
 
@@ -68,9 +68,9 @@ volumes:
 
 ### 3. 更新与数据说明
 
-GitHub Actions 构建成功后，在绿联 Docker 中拉取两份最新镜像并重新部署项目；已运行的容器不会随着仓库更新而自动更新。作品数据自动更新及本数据源的播放对接尚未实现。使用命令行和 `.env` 部署的方式见[详细说明](README_AVDANYU.md)。异地访问建议使用 VPN 或 HTTPS 反向代理，并保留访问密码。
+GitHub Actions 构建成功后，在绿联 Docker 中拉取两份最新镜像并重新部署项目；已运行的容器不会随着仓库更新而自动更新。作品数据自动更新尚未实现。使用命令行和 `.env` 部署的方式见[详细说明](README_AVDANYU.md)。异地访问建议使用 VPN 或 HTTPS 反向代理，并保留访问密码。
 
-如需使用「只看本地」，还需把 NAS 的 STRM／视频目录只读挂载到 `miyabi` 容器，并设置 `MIYABI_AVDANYU_MEDIA_DIR`；完整 Compose 片段及扫描说明见[本地筛选配置](README_AVDANYU.md#配置只看本地)。不需要给容器启用 `privileged`，也不需要复制媒体文件。
+如需使用「只看本地」和网页播放，还需把 NAS 的 STRM／视频目录只读挂载到 `miyabi` 容器，并设置 `MIYABI_AVDANYU_MEDIA_DIR`；完整 Compose 片段及扫描说明见[本地筛选配置](README_AVDANYU.md#配置只看本地)。不需要给容器启用 `privileged`，也不需要复制媒体文件。
 
 ## 启动配置
 

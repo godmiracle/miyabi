@@ -2,6 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -31,6 +34,9 @@ type avdanyuLocalFile struct {
 	Path      string `json:"path"`
 	Code      string `json:"code,omitempty"`
 	ScanIssue string `json:"-"`
+	ID        string `json:"-"`
+	RootID    string `json:"-"`
+	RootPath  string `json:"-"`
 }
 
 var avdanyuCompoundCode = regexp.MustCompile(`(?i)[A-Z0-9]*[A-Z][A-Z0-9]*[-_.][0-9]+[A-Z]?[-_.][A-Z0-9]*[A-Z][A-Z0-9]*[-_.][0-9]+`)
@@ -174,6 +180,15 @@ func (index *avdanyuLocalIndex) start(ctx context.Context) error {
 				}
 			}
 		}
+		if scanErr == nil {
+			var nonce [16]byte
+			if _, scanErr = rand.Read(nonce[:]); scanErr == nil {
+				for i := range files {
+					id := sha256.Sum256([]byte(string(nonce[:]) + "\x00" + files[i].RootID + "\x00" + files[i].RootPath + "\x00" + files[i].Path))
+					files[i].ID = hex.EncodeToString(id[:])
+				}
+			}
+		}
 		index.mu.Lock()
 		defer index.mu.Unlock()
 		index.running = false
@@ -279,7 +294,11 @@ func scanAvdanyuLocalRoots(roots []avdanyuLocalRoot) ([]avdanyuLocalFile, []stri
 			if err != nil {
 				return err
 			}
-			files = append(files, avdanyuLocalFile{Source: root.Name, Path: filepath.ToSlash(relative), Code: code, ScanIssue: scanIssue})
+			relative = filepath.ToSlash(relative)
+			files = append(files, avdanyuLocalFile{
+				Source: root.Name, Path: relative, Code: code, ScanIssue: scanIssue,
+				RootID: root.ID, RootPath: root.Path,
+			})
 			if code != "" {
 				codes[code] = true
 			}

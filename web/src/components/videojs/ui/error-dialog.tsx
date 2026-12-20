@@ -67,10 +67,12 @@ export function ErrorDialog({ movieId, movieName }: { movieId?: number; movieNam
       >
         <div className={cn('flex min-h-0 flex-col gap-2 overflow-y-auto', 'px-2 pt-2 pb-1.5')}>
           <ErrorDialogPrimitive.Title className={'m-0 text-media-lg leading-tight font-semibold'}>
-            {undecodable ? '在线播放器解码失败' : null}
+            {undecodable ? '在线播放器解码失败' : movieId === undefined ? '播放失败' : null}
           </ErrorDialogPrimitive.Title>
           <ErrorDialogPrimitive.Description className={'m-0 wrap-anywhere opacity-70'}>
-            {undecodable
+            {movieId === undefined
+              ? '请检查播放地址和网络，或尝试切换播放模式、使用其他浏览器。'
+              : undecodable
               ? ios
                 ? `当前视频的编码浏览器无法解码，请点击页面中的「${externalPlayerPlayLabel()}」按钮观看。`
                 : '当前视频的编码浏览器无法解码，请使用本地 MPV 播放器观看。'

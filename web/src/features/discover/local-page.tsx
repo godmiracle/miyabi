@@ -5,6 +5,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 
 import { apiGet, apiPost, describeApiError } from '@/api/client'
 import { MediaImage } from '@/components/media-image'
+import { LocalPlayback } from '@/features/discover/local-playback'
 import { LOCAL_FILTER_KEYS, type LocalDiscoverSearch, type LocalFilterKey } from '@/features/discover/local-search'
 import { ViewerHeader } from '@/features/discover/viewer-header'
 import { useTheme } from '@/stores/theme'
@@ -330,6 +331,8 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
       <ViewerDrawer
         workId={search.work}
         theme={theme}
+        localRevision={localRevision}
+        localMessage={localStatus.isError ? '无法读取本地扫描状态。' : localStatus.data?.message}
         onClose={() => onSearchChange({ work: undefined }, { replace: true })}
         onPerson={showPerson}
         onEntity={showEntity}
@@ -474,9 +477,11 @@ async function copyText(value: string) {
   }
 }
 
-function ViewerDrawer({ workId, theme, onClose, onPerson, onEntity }: {
+function ViewerDrawer({ workId, theme, localRevision, localMessage, onClose, onPerson, onEntity }: {
   workId?: string
   theme: ViewerTheme
+  localRevision?: string
+  localMessage?: string
   onClose: () => void
   onPerson: (person: LocalPerson) => void
   onEntity: (key: LocalFilterKey, value: string) => void
@@ -529,14 +534,16 @@ function ViewerDrawer({ workId, theme, onClose, onPerson, onEntity }: {
                   </button> : null}
                   <span aria-live="polite">{copyStatus ? ` ${copyStatus}` : ''}</span>
                 </div>
-                <div className="avd-external">
-                  {work.code ? <a className="javdb" href={`https://javdb.com/search?q=${encodeURIComponent(work.code)}&f=all`} target="_blank" rel="noopener noreferrer">JavDB ↗</a> : null}
-                  {work.source_url ? <a href={work.source_url} target="_blank" rel="noopener noreferrer">原帖 ↗</a> : null}
-                </div>
-                <div className="avd-detail-poster" style={posterStyle}>
-                  <MediaImage source={work.cover} alt={work.original_title || work.title} width={1200} loading="eager" className="object-contain"
-                    onImageLoad={image => { if (image.naturalWidth && image.naturalHeight) setDimensions({ width: image.naturalWidth, height: image.naturalHeight }) }} />
-                </div>
+                <LocalPlayback key={`${work.id}:${localRevision ?? 'unavailable'}`} workId={work.id} revision={localRevision}
+                  statusMessage={localMessage} title={work.original_title || work.title} links={<>
+                    {work.code ? <a className="javdb" href={`https://javdb.com/search?q=${encodeURIComponent(work.code)}&f=all`} target="_blank" rel="noopener noreferrer">JavDB ↗</a> : null}
+                    {work.source_url ? <a href={work.source_url} target="_blank" rel="noopener noreferrer">原帖 ↗</a> : null}
+                  </>}>
+                  <div className="avd-detail-poster" style={posterStyle}>
+                    <MediaImage source={work.cover} alt={work.original_title || work.title} width={1200} loading="eager" className="object-contain"
+                      onImageLoad={image => { if (image.naturalWidth && image.naturalHeight) setDimensions({ width: image.naturalWidth, height: image.naturalHeight }) }} />
+                  </div>
+                </LocalPlayback>
                 <div className="avd-detail-fields">
                   <PersonField label="出演者" people={work.people.filter(person => person.role === 'actress')} fallback={work.actresses} onPerson={onPerson} />
                   <PersonField label="出演AV男優" people={work.people.filter(person => person.role === 'actor')} fallback={work.actors} onPerson={onPerson} />

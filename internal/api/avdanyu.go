@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -30,6 +31,18 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 	}
 	return func(c *gin.Context) {
 		requestPath := c.Param("path")
+		if match := avdanyuPlayPath.FindStringSubmatch(requestPath); match != nil {
+			if c.Request.Method == http.MethodHead && match[2] != "" {
+				c.Status(http.StatusMethodNotAllowed)
+				return
+			}
+			avdanyuPlaybackHandler(local, c, match[1], match[2] != "")
+			return
+		}
+		if c.Request.Method == http.MethodHead {
+			c.Status(http.StatusMethodNotAllowed)
+			return
+		}
 		if requestPath == "/local-status" {
 			status, _, _ := local.snapshot(c.Request.Context())
 			c.JSON(http.StatusOK, status)
@@ -39,7 +52,8 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 			c.JSON(http.StatusServiceUnavailable, gin.H{"error": "本地作品数据服务未配置。"})
 			return
 		}
-		if requestPath != "/works" && requestPath != "/local-report" && !avdanyuDetailPath.MatchString(requestPath) {
+		filesPath := avdanyuFilesPath.MatchString(requestPath)
+		if requestPath != "/works" && requestPath != "/local-report" && !filesPath && !avdanyuDetailPath.MatchString(requestPath) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "接口不存在。"})
 			return
 		}
@@ -52,18 +66,20 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 		method := http.MethodGet
 		var requestBody io.Reader
 		var files []avdanyuLocalFile
+		var scanGeneration uint64
 		onlyLocal := c.Query("only_local") == "1"
 		localError := ""
-		if requestPath == "/works" || requestPath == "/local-report" {
+		if requestPath == "/works" || requestPath == "/local-report" || filesPath {
 			status, codes, snapshotFiles := local.snapshot(c.Request.Context())
-			if status.State != "ready" && (onlyLocal || requestPath == "/local-report") {
+			if status.State != "ready" && (onlyLocal || requestPath == "/local-report" || filesPath) {
 				c.JSON(http.StatusServiceUnavailable, gin.H{"error": status.Message})
 				return
 			}
 			if status.State == "ready" {
+				scanGeneration = status.Generation
 				body, err := json.Marshal(gin.H{"local_codes": codes})
 				if err != nil || len(body) > 16<<20 || len(codes) > 200_000 {
-					if onlyLocal || requestPath == "/local-report" {
+					if onlyLocal || requestPath == "/local-report" || filesPath {
 						c.JSON(http.StatusServiceUnavailable, gin.H{"error": "本地作品数量过多，暂时无法匹配。"})
 						return
 					}
@@ -120,6 +136,46 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 				return
 			}
 			c.JSON(http.StatusOK, report)
+			return
+		}
+		if filesPath && response.StatusCode == http.StatusOK {
+			current, _, _ := local.snapshot(c.Request.Context())
+			if current.State != "ready" || current.Generation != scanGeneration {
+				c.JSON(http.StatusConflict, gin.H{"error": "本地扫描结果已变化，请重新加载作品详情。"})
+				return
+			}
+			object, ok := payload.(map[string]any)
+			if !ok {
+				c.JSON(http.StatusBadGateway, gin.H{"error": "本地文件匹配结果无效。"})
+				return
+			}
+			values, ok := object["codes"].([]any)
+			if !ok {
+				c.JSON(http.StatusBadGateway, gin.H{"error": "本地文件匹配结果无效。"})
+				return
+			}
+			codes := make(map[string]bool, len(values))
+			for _, value := range values {
+				code, ok := value.(string)
+				if !ok {
+					c.JSON(http.StatusBadGateway, gin.H{"error": "本地文件匹配结果无效。"})
+					return
+				}
+				codes[code] = true
+			}
+			type mediaFile struct {
+				ID     string `json:"id"`
+				Name   string `json:"name"`
+				Source string `json:"source"`
+				Path   string `json:"path"`
+			}
+			items := make([]mediaFile, 0)
+			for _, file := range files {
+				if file.ID != "" && codes[file.Code] && file.ScanIssue == "" {
+					items = append(items, mediaFile{ID: file.ID, Name: filepath.Base(filepath.FromSlash(file.Path)), Source: file.Source, Path: file.Path})
+				}
+			}
+			c.JSON(http.StatusOK, gin.H{"items": items})
 			return
 		}
 		if localError != "" && response.StatusCode == http.StatusOK {

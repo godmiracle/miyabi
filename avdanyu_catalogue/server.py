@@ -117,7 +117,7 @@ def local_associations(index_path, _fingerprint, local_codes):
         if keys:
             representatives[keys].append(code)
     if not representatives:
-        return frozenset(), (), ()
+        return frozenset(), (), (), {}
     lookup_keys = {key for keys in representatives for key in keys}
     candidates = defaultdict(set)
     with closing(read_only_connection(Path(index_path))) as conn:
@@ -129,16 +129,18 @@ def local_associations(index_path, _fingerprint, local_codes):
             key = strict_code_key(token)
             if key in lookup_keys:
                 candidates[key].add(work_id)
-    matched, unmatched, ambiguous = set(), [], []
+    matched, unmatched, ambiguous, by_work = set(), [], [], defaultdict(list)
     for keys, codes in representatives.items():
         refs = next((candidates[key] for key in keys if key in candidates), set())
         if len(refs) == 1:
-            matched.update(refs)
+            work_id = next(iter(refs))
+            matched.add(work_id)
+            by_work[work_id].extend(codes)
         elif refs:
             ambiguous.extend(codes)
         else:
             unmatched.extend(codes)
-    return frozenset(matched), tuple(unmatched), tuple(ambiguous)
+    return frozenset(matched), tuple(unmatched), tuple(ambiguous), {key: tuple(value) for key, value in by_work.items()}
 
 
 def display_code(work):
@@ -504,12 +506,30 @@ class Catalogue:
     def local_report(self, local_codes):
         fingerprint = db_fingerprint(self.index)
         with self._local_lock:
-            matched, unmatched, ambiguous = local_associations(
+            matched, unmatched, ambiguous, _ = local_associations(
                 str(self.index.resolve()), fingerprint, tuple(sorted(set(local_codes)))
             )
         if fingerprint != db_fingerprint(self.index):
             raise CatalogueError("数据正在更新，请稍后重试。")
         return {"matched": len(matched), "unmatched": list(unmatched), "ambiguous": list(ambiguous)}
+
+    def local_work_files(self, work_id, local_codes):
+        fingerprint, by_row, by_stable, _ = self.identity_indexes()
+        if isinstance(work_id, str):
+            if work_id not in by_stable:
+                return None
+            work_id = by_stable[work_id]
+            if work_id is None:
+                raise AmbiguousWork()
+        if work_id not in by_row:
+            return None
+        with self._local_lock:
+            associations = local_associations(
+                str(self.index.resolve()), fingerprint[1], tuple(sorted(set(local_codes)))
+            )
+        if fingerprint != (db_fingerprint(self.source), db_fingerprint(self.index)):
+            raise CatalogueError("数据正在更新，请稍后重试。")
+        return {"codes": list(associations[3].get(work_id, ()))}
 
     def get_work(self, work_id):
         fingerprint, by_row, by_stable, _ = self.identity_indexes()
@@ -573,7 +593,8 @@ def make_handler(catalogue):
 
         def do_POST(self):
             request = urlsplit(self.path)
-            if request.path not in ("/api/avdanyu/works", "/api/avdanyu/local-report"):
+            files_path = re.fullmatch(r"/api/avdanyu/works/(?:[0-9]+|w1_[0-9a-f]{64})/files", request.path)
+            if request.path not in ("/api/avdanyu/works", "/api/avdanyu/local-report") and not files_path:
                 self.respond(404, {"error": "接口不存在。"})
                 return
             try:
@@ -596,6 +617,14 @@ def make_handler(catalogue):
             try:
                 if request.path == "/api/avdanyu/local-report" and local_codes is not None:
                     self.respond(200, catalogue.local_report(local_codes))
+                    return
+                match = re.fullmatch(r"/api/avdanyu/works/([0-9]+|w1_[0-9a-f]{64})/files", request.path)
+                if match and local_codes is not None:
+                    work_id = match.group(1)
+                    if work_id.isdecimal():
+                        work_id = int(work_id)
+                    result = catalogue.local_work_files(work_id, local_codes)
+                    self.respond(200, result) if result is not None else self.respond(404, {"error": "作品不存在。"})
                     return
                 if request.path == "/api/avdanyu/works":
                     params = parse_qs(request.query)

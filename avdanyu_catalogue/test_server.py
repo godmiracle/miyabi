@@ -81,6 +81,15 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual(self.catalogue.list_works(page=2, page_size=1, local_codes=codes, only_local=True)["items"], [])
         self.assertEqual(self.catalogue.list_works(query="not found", local_codes=codes, only_local=True)["total"], 0)
 
+    def test_local_work_files_use_same_unambiguous_match_as_filter(self):
+        codes = ("ABC-001", "ABC-001-LTX-C", "ABC-002-C", "MISSING-999")
+        one, two = self.catalogue.get_work(1), self.catalogue.get_work(2)
+        self.assertCountEqual(self.catalogue.local_work_files(one["id"], codes)["codes"], ["ABC-001", "ABC-001-LTX-C"])
+        self.assertEqual(self.catalogue.local_work_files(two["id"], codes)["codes"], ["ABC-002-C"])
+        self.assertEqual(self.catalogue.local_work_files(1, ())["codes"], [])
+        self.assertIsNone(self.catalogue.local_work_files("w1_" + "0" * 64, codes))
+        self.assertIsNone(self.catalogue.local_work_files(999, codes))
+
     def test_ambiguous_local_code_does_not_mark_multiple_works(self):
         parent = Path(tempfile.mkdtemp(prefix="miyabi-local-ambiguous-test-"))
         for name in ("avdanyu.db", "avdanyu-index.db"):
@@ -92,6 +101,8 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual(page["total"], 0)
         self.assertEqual(page["local_summary"], {"matched": 0, "unmatched": 0, "ambiguous": 1})
         self.assertEqual(catalogue.local_report(("ABC-001",))["ambiguous"], ["ABC-001"])
+        self.assertEqual(catalogue.local_work_files(1, ("ABC-001",))["codes"], [])
+        self.assertEqual(catalogue.local_work_files(2, ("ABC-001",))["codes"], [])
 
     def test_local_code_matching_keeps_distinct_prefixes_and_suffixes(self):
         self.assertEqual(strict_code_key("ＡＢＣ－００１"), strict_code_key("abc1"))
@@ -463,6 +474,9 @@ class CatalogueTest(unittest.TestCase):
             with urllib.request.urlopen(local_request) as response:
                 result = json.load(response)
                 self.assertEqual((result["total"], result["items"][0]["local"]), (1, True))
+            files_request = urllib.request.Request(base + "/api/avdanyu/works/" + stable_work["id"] + "/files", data=local_data, method="POST")
+            with urllib.request.urlopen(files_request) as response:
+                self.assertEqual(json.load(response)["codes"], ["ABC-001-LTX-C"])
             report_request = urllib.request.Request(base + "/api/avdanyu/local-report", data=local_data, method="POST")
             with urllib.request.urlopen(report_request) as response:
                 self.assertEqual(json.load(response)["unmatched"], ["MISSING-999"])

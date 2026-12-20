@@ -218,6 +218,7 @@ func NewRouter(deps Dependencies) *gin.Engine {
 	protected.POST("/discover/movies/:id/offline", offlineAddHandler(deps.Offline))
 	avdanyuLocal := newAvdanyuLocalIndex(deps.Sources)
 	protected.GET("/avdanyu/*path", avdanyuCatalogueHandler(deps.ImageSigner, avdanyuLocal))
+	protected.HEAD("/avdanyu/*path", avdanyuCatalogueHandler(deps.ImageSigner, avdanyuLocal))
 	protected.POST("/avdanyu/*path", avdanyuLocalScanHandler(avdanyuLocal))
 	protected.GET("/image", imageHandler(deps.Catalogue, deps.Images, deps.ImageSigner))
 

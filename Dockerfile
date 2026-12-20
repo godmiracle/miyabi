@@ -10,7 +10,7 @@ RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --frozen-lockfile --store-dir /pnpm/store
 
 COPY web/ ./
-RUN pnpm exec vitest run tests/local-discover-search.test.ts tests/local-presence.test.tsx tests/auth-routing.test.tsx \
+RUN pnpm exec vitest run tests/local-discover-search.test.ts tests/local-presence.test.tsx tests/local-playback.test.tsx tests/auth-routing.test.tsx \
     tests/viewer-shell.test.tsx tests/access-gate.test.tsx tests/movie-detail-dialog.test.tsx tests/movie-detail-content.test.tsx \
     tests/movie-detail-trigger.test.tsx && pnpm build
 
