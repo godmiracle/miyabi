@@ -7,7 +7,7 @@ import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from server import Catalogue, db_fingerprint, make_handler
 from trailers import TrailerRedirect, TrailerService, trailer_codes, trailer_key
@@ -42,12 +42,13 @@ class TrailerTest(unittest.TestCase):
         other = TrailerService(self.root)
         other.opener.open = Mock(side_effect=OSError("offline"))
         self.assertEqual(other.resolve(self.work)["state"], "unavailable")
+        self.assertEqual(other.opener.open.call_count, 2)  # JavTrailers and DMM
         self.assertEqual(other.resolve(self.work)["state"], "unavailable")
-        self.assertEqual(other.opener.open.call_count, 1)
+        self.assertEqual(other.opener.open.call_count, 2)
         for key, (_, result) in list(other.cache.items()):
             other.cache[key] = (0, result)
         self.assertEqual(other.resolve(self.work)["state"], "unavailable")
-        self.assertEqual(other.opener.open.call_count, 2)
+        self.assertEqual(other.opener.open.call_count, 4)
 
     def test_online_success_is_probed_and_cached(self):
         response = Mock(status=206, headers={"Content-Type": "video/mp4"})
@@ -62,6 +63,53 @@ class TrailerTest(unittest.TestCase):
         self.service.invalidate(result["url"])
         self.assertEqual(self.service.resolve(self.work), result)
         self.assertEqual(self.service.opener.open.call_count, 2)
+
+    def test_dmm_fallback_resolves_a_validated_mp4_after_javtrailers_fails(self):
+        forbidden = urllib.error.HTTPError("https://example.invalid", 403, "blocked", {}, None)
+        player = Mock(status=200, headers={"Content-Type": "text/html"})
+        player.read.return_value = b'const args = {"bitrates":[{"bitrate":"576p","src":"https://tencc3001.dmm.co.jp/example.mp4"}]};'
+        player.__enter__ = Mock(return_value=player)
+        player.__exit__ = Mock(return_value=False)
+        video = Mock(status=206, headers={"Content-Type": "video/mp4"})
+        video.__enter__ = Mock(return_value=video)
+        video.__exit__ = Mock(return_value=False)
+        self.service.opener.open = Mock(side_effect=[forbidden, player, video])
+        result = self.service.resolve({"delivery_code": "mida00871"})
+        self.assertEqual((result["state"], result["source"]), ("available", "online"))
+        self.assertEqual(result["url"], "https://tencc3001.dmm.co.jp/example.mp4")
+        self.assertEqual(self.service.opener.open.call_count, 3)
+
+    def test_dmm_fallback_rejects_untrusted_player_media(self):
+        forbidden = urllib.error.HTTPError("https://example.invalid", 403, "blocked", {}, None)
+        player = Mock(status=200, headers={"Content-Type": "text/html"})
+        player.read.return_value = b'const args = {"bitrates":[{"bitrate":"576p","src":"https://dmm.co.jp.untrusted.invalid/example.mp4"}]};'
+        player.__enter__ = Mock(return_value=player)
+        player.__exit__ = Mock(return_value=False)
+        self.service.opener.open = Mock(side_effect=[forbidden, player])
+        result = self.service.resolve({"delivery_code": "mida00871"})
+        self.assertEqual(result["state"], "unavailable")
+        self.assertEqual(self.service.opener.open.call_count, 2)
+
+    def test_dmm_unexpected_html_is_retryable_not_reported_missing(self):
+        missing = urllib.error.HTTPError("https://example.invalid", 404, "missing", {}, None)
+        player = Mock(status=200, headers={"Content-Type": "text/html"})
+        player.read.return_value = b'<html>unexpected player structure</html>'
+        player.__enter__ = Mock(return_value=player)
+        player.__exit__ = Mock(return_value=False)
+        self.service.opener.open = Mock(side_effect=[missing, player])
+        self.assertEqual(self.service.resolve({"delivery_code": "mida00871"})["state"], "unavailable")
+
+    def test_probe_budget_exhaustion_is_retryable(self):
+        clock = [0.0]
+        def missing_after_timeout(_request, timeout):
+            clock[0] += timeout
+            raise urllib.error.HTTPError("https://example.invalid", 404, "missing", {}, None)
+        self.service.opener.open = Mock(side_effect=missing_after_timeout)
+        with patch("trailers.time.monotonic", side_effect=lambda: clock[0]):
+            result = self.service.resolve({}, ("aaa00001", "bbb00002", "ccc00003", "ddd00004"))
+        self.assertEqual(result["state"], "unavailable")
+        self.assertLessEqual(clock[0], 15)
+        self.assertEqual(self.service.opener.open.call_count, 5)
 
     def test_candidate_codes_only_accept_safe_identifiers(self):
         codes = trailer_codes({"delivery_code": "../../secret", "code": "ABC-001"})

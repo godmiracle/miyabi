@@ -39,6 +39,10 @@ class CatalogueError(Exception):
     pass
 
 
+class LtxIndexUnavailable(CatalogueError):
+    pass
+
+
 class PersonNotFound(Exception):
     pass
 
@@ -53,6 +57,17 @@ def normalise(value):
 
 def like_value(value):
     return normalise(value).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def ltx_index_ready(conn):
+    """Trust a saved mapping only when it was built for this works index."""
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('ltx_map', 'meta')")}
+    if tables != {"ltx_map", "meta"}:
+        return False
+    meta = dict(conn.execute("SELECT k, v FROM meta WHERE k IN ('built_at', 'ltx_map_stamp')"))
+    built = meta.get("built_at", "")
+    stamp = meta.get("ltx_map_stamp", "")
+    return bool(built and stamp.endswith(f":{built}:v3"))
 
 
 def code_key(value):
@@ -387,7 +402,7 @@ class Catalogue:
 
     def list_works(self, page=1, page_size=25, query="", year="", person_id="", code="",
                    actress="", actor="", director="", maker="", label="", series="", genre="",
-                   cast_mode="", order="desc", random_seed=0, local_codes=None, only_local=False):
+                   cast_mode="", order="desc", random_seed=0, local_codes=None, only_local=False, only_ltx=False):
         if not 1 <= page <= 1_000_000 or not 1 <= page_size <= 200:
             raise ValueError("分页参数无效。")
         query = query.strip()
@@ -467,8 +482,13 @@ class Catalogue:
         if cast_mode:
             conditions.append("(w.cast_mask & ?) != 0")
             values.append(CAST_MODES[cast_mode])
+        if only_ltx:
+            conditions.append("w.id IN (SELECT work_id FROM ltx_map WHERE source IN ('official', 'community'))")
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
         with closing(read_only_connection(self.index)) as conn:
+            ltx_available = ltx_index_ready(conn)
+            if only_ltx and not ltx_available:
+                raise LtxIndexUnavailable("当前数据快照缺少 LTX 索引。")
             total = conn.execute(f"SELECT count(*) FROM works w{where}", values).fetchone()[0]
             catalogue_total = conn.execute("SELECT count(*) FROM works").fetchone()[0] if conditions else total
             if random_seed:
@@ -488,6 +508,13 @@ class Catalogue:
                 "LIMIT ? OFFSET ?",
                 [*values, *sort_values, page_size, (page - 1) * page_size],
             ).fetchall()
+            ltx_ids = set()
+            if ltx_available and rows:
+                placeholders = ",".join("?" for _ in rows)
+                ltx_ids = {row[0] for row in conn.execute(
+                    f"SELECT DISTINCT work_id FROM ltx_map WHERE source IN ('official', 'community') AND work_id IN ({placeholders})",
+                    [row[0] for row in rows],
+                )}
             years = [row[0] for row in conn.execute(
                 "SELECT DISTINCT substr(month, 1, 4) FROM works WHERE length(month) = 7 ORDER BY 1 DESC"
             )]
@@ -496,13 +523,14 @@ class Catalogue:
         items = [None] * len(rows)
         for position, row in sorted(enumerate(rows), key=lambda item: item[1][1]):
             items[position] = self.work_from_row(row, fingerprint[0], by_row)
+            items[position]["ltx"] = row[0] in ltx_ids
             if local is not None:
                 items[position]["local"] = row[0] in local[0]
         if fingerprint != (db_fingerprint(self.source), db_fingerprint(self.index)):
             raise CatalogueError("数据正在更新，请稍后重试。")
         public_person = {key: value for key, value in person.items() if key != "name_norm"} if person else None
         result = {"items": items, "total": total, "catalogue_total": catalogue_total, "page": page,
-                  "page_size": page_size, "years": years, "person": public_person}
+                  "page_size": page_size, "years": years, "person": public_person, "ltx_available": ltx_available}
         if local is not None:
             result["local_summary"] = {"matched": len(local[0]), "unmatched": len(local[1]), "ambiguous": len(local[2])}
         return result
@@ -704,7 +732,7 @@ def make_handler(catalogue):
                     self.respond(503, {"error": "预告片暂不可用，请稍后重试。"})
                 else:
                     self.close_connection = True
-            except OSError:
+            except (OSError, ValueError):
                 if result["source"] == "online":
                     catalogue.trailers.invalidate(result["url"])
                 if headers_sent:
@@ -753,6 +781,9 @@ def make_handler(catalogue):
                     local_filter = first("only_local")
                     if local_filter not in ("", "0", "1"):
                         raise ValueError("本地筛选参数无效。")
+                    ltx_filter = first("only_ltx")
+                    if ltx_filter not in ("", "0", "1"):
+                        raise ValueError("LTX 筛选参数无效。")
                     result = catalogue.list_works(
                         page=int(first("page", "1")), page_size=int(first("page_size", "25")),
                         query=first("q"), year=first("year"), person_id=first("person"),
@@ -760,7 +791,7 @@ def make_handler(catalogue):
                         director=first("director"), maker=first("maker"), label=first("label"),
                         series=first("series"), genre=first("genre"), cast_mode=first("cast"),
                         order=first("order", "desc"), random_seed=int(first("seed", "0")),
-                        local_codes=local_codes, only_local=local_filter == "1",
+                        local_codes=local_codes, only_local=local_filter == "1", only_ltx=ltx_filter == "1",
                     )
                     self.respond(200, result)
                     return
@@ -792,6 +823,8 @@ def make_handler(catalogue):
                 self.respond(404, {"error": "演员不存在。"})
             except AmbiguousWork:
                 self.respond(409, {"error": "存在无法区分的重复作品，请检查作品数据。"})
+            except LtxIndexUnavailable:
+                self.respond(503, {"error": "当前 LTX 映射缺失或已过期，请重新生成作品与 LTX 索引。"})
             except (CatalogueError, sqlite3.Error, OSError, json.JSONDecodeError):
                 LOG.exception("Catalogue request failed")
                 self.respond(503, {"error": "作品数据暂不可用，请检查数据库及索引。"})

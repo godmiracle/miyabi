@@ -22,8 +22,8 @@ vi.mock('@tanstack/react-query', () => ({
     if (queryKey[1] === 'works') return {
       data: {
         items: [{ id: 'w1_test', code: 'ABC-001', title: '示例作品', original_title: '示例作品', cover: '', date: '',
-          published_date: '', maker: '', actresses: '', actors: '', local: fixture.hasLocal }],
-        total: 1, catalogue_total: 1, years: [], local_summary: { matched: 1, unmatched: 0, ambiguous: 0 }
+          published_date: '', maker: '', actresses: '', actors: '', local: fixture.hasLocal, ltx: true }],
+        total: 1, catalogue_total: 1, years: [], ltx_available: true, local_summary: { matched: 1, unmatched: 0, ambiguous: 0 }
       },
       isError: false, isPending: false, isFetching: false, refetch: vi.fn()
     }
@@ -36,6 +36,8 @@ beforeEach(() => { fixture.state = 'ready'; fixture.hasLocal = true; fixture.sta
 test('ready viewer shows the local-only control and matched badge', () => {
   const html = renderToStaticMarkup(<LocalDiscoverPage search={{ onlyLocal: true }} onSwitchSource={() => {}} onSearchChange={() => {}} />)
   assert.match(html, /只看本地/)
+  assert.match(html, /只看 LTX/)
+  assert.match(html, /avd-ltx-badge/)
   assert.match(html, /class="avd-local-badge"/)
   assert.match(html, /待匹配文件/)
   assert.match(html, /已匹配 1 部作品/)

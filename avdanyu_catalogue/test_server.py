@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from server import AmbiguousWork, Catalogue, CatalogueError, PersonNotFound, cover_url, display_code, make_handler, month_works, strict_code_key, work_identity
+from server import AmbiguousWork, Catalogue, CatalogueError, LtxIndexUnavailable, PersonNotFound, cover_url, display_code, make_handler, month_works, strict_code_key, work_identity
 from export_snapshot import export_snapshot
 
 
@@ -35,11 +35,22 @@ class CatalogueTest(unittest.TestCase):
             conn.execute("CREATE TABLE work_codes (work_id INTEGER, code_token TEXT, code_key TEXT)")
             conn.execute("CREATE TABLE work_people (work_id INTEGER, role TEXT, name TEXT, name_norm TEXT)")
             conn.execute("CREATE TABLE work_entities (work_id INTEGER, type TEXT, name TEXT, name_norm TEXT)")
+            conn.execute("CREATE TABLE ltx_map (code TEXT, work_id INTEGER, source TEXT, matched_by TEXT)")
+            conn.execute("CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT)")
+            conn.executemany("INSERT INTO meta VALUES (?, ?)", [
+                ("built_at", "2026-01-01T12:00:00"),
+                ("ltx_map_stamp", "1:2:2026-01-01T12:00:00:v3"),
+            ])
             conn.executemany("INSERT INTO works VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", [
                 (1, "2025-02", 0, "code:abc001|Original one", "Original one", "2025-02-01", "", "abc-001 original one example actor", 1),
                 (2, "2025-02", 1, "code:abc002|Original two", "Original two", "2024-01-01", "", "abc-002 original two", 2),
             ])
             conn.executemany("INSERT INTO work_codes VALUES (?, ?, ?)", [(1, "abc-001", "abc1"), (2, "abc-002", "abc2")])
+            conn.executemany("INSERT INTO ltx_map VALUES (?, ?, ?, ?)", [
+                ("abc-001", 1, "official", "code"),
+                ("abc-001", 1, "community", "code"),
+                ("abc-002", 2, "community", "code"),
+            ])
             conn.executemany("INSERT INTO work_people VALUES (?, ?, ?, ?)", [
                 (1, "actress", "Example actor", "example actor"),
                 (1, "actress", "Example actor", "example actor"),
@@ -80,6 +91,40 @@ class CatalogueTest(unittest.TestCase):
         self.assertEqual(filtered["items"][0]["code"], "ABC-001")
         self.assertEqual(self.catalogue.list_works(page=2, page_size=1, local_codes=codes, only_local=True)["items"], [])
         self.assertEqual(self.catalogue.list_works(query="not found", local_codes=codes, only_local=True)["total"], 0)
+
+    def test_ltx_filter_combines_sources_and_local_before_pagination(self):
+        page = self.catalogue.list_works(only_ltx=True, page_size=1)
+        self.assertEqual((page["total"], len(page["items"])), (2, 1))
+        self.assertTrue(page["items"][0]["ltx"])
+        local = self.catalogue.list_works(only_ltx=True, only_local=True, local_codes=("ABC-001",), page_size=1)
+        self.assertEqual(local["total"], 1)
+        self.assertEqual(local["items"][0]["code"], "ABC-001")
+        self.assertTrue(local["items"][0]["ltx"])
+        self.assertEqual(self.catalogue.list_works(only_ltx=True, query="not found")["total"], 0)
+
+    def test_missing_ltx_index_is_reported_without_breaking_the_catalogue(self):
+        parent = Path(tempfile.mkdtemp(prefix="miyabi-no-ltx-test-"))
+        for name in ("avdanyu.db", "avdanyu-index.db"):
+            shutil.copyfile(self.data_dir / name, parent / name)
+        with sqlite3.connect(parent / "avdanyu-index.db") as conn:
+            conn.execute("ALTER TABLE ltx_map RENAME TO unused_ltx_map")
+        catalogue = Catalogue(parent)
+        self.assertFalse(catalogue.list_works()["ltx_available"])
+        with self.assertRaises(LtxIndexUnavailable):
+            catalogue.list_works(only_ltx=True)
+
+    def test_stale_ltx_map_never_marks_the_wrong_work(self):
+        parent = Path(tempfile.mkdtemp(prefix="miyabi-stale-ltx-test-"))
+        for name in ("avdanyu.db", "avdanyu-index.db"):
+            shutil.copyfile(self.data_dir / name, parent / name)
+        with sqlite3.connect(parent / "avdanyu-index.db") as conn:
+            conn.execute("UPDATE meta SET v = ? WHERE k = 'built_at'", ("2026-01-02T00:00:00",))
+        catalogue = Catalogue(parent)
+        page = catalogue.list_works()
+        self.assertFalse(page["ltx_available"])
+        self.assertFalse(any(item["ltx"] for item in page["items"]))
+        with self.assertRaises(LtxIndexUnavailable):
+            catalogue.list_works(only_ltx=True)
 
     def test_local_work_files_use_same_unambiguous_match_as_filter(self):
         codes = ("ABC-001", "ABC-001-LTX-C", "ABC-002-C", "MISSING-999")
@@ -469,18 +514,23 @@ class CatalogueTest(unittest.TestCase):
             with urllib.request.urlopen(base + "/api/avdanyu/works?code=ABC-001&genre=Drama&cast=1v1&page_size=200") as response:
                 result = json.load(response)
                 self.assertEqual((result["total"], result["page_size"]), (1, 200))
+            with urllib.request.urlopen(base + "/api/avdanyu/works?only_ltx=1") as response:
+                self.assertEqual(json.load(response)["total"], 2)
             local_data = json.dumps({"local_codes": ["ABC-001-LTX-C", "MISSING-999"]}).encode()
             local_request = urllib.request.Request(base + "/api/avdanyu/works?only_local=1", data=local_data, method="POST")
             with urllib.request.urlopen(local_request) as response:
                 result = json.load(response)
                 self.assertEqual((result["total"], result["items"][0]["local"]), (1, True))
+            combined_request = urllib.request.Request(base + "/api/avdanyu/works?only_local=1&only_ltx=1", data=local_data, method="POST")
+            with urllib.request.urlopen(combined_request) as response:
+                self.assertEqual(json.load(response)["total"], 1)
             files_request = urllib.request.Request(base + "/api/avdanyu/works/" + stable_work["id"] + "/files", data=local_data, method="POST")
             with urllib.request.urlopen(files_request) as response:
                 self.assertEqual(json.load(response)["codes"], ["ABC-001-LTX-C"])
             report_request = urllib.request.Request(base + "/api/avdanyu/local-report", data=local_data, method="POST")
             with urllib.request.urlopen(report_request) as response:
                 self.assertEqual(json.load(response)["unmatched"], ["MISSING-999"])
-            for path, status in (("/api/avdanyu/works/999", 404), ("/api/avdanyu/works/99999999999999999999", 404), ("/api/avdanyu/works?page=0", 400), ("/api/avdanyu/works?cast=bad", 400), ("/api/avdanyu/works?person=bad", 400), ("/api/avdanyu/works?person=p1_" + "0" * 64, 404), ("/other", 404)):
+            for path, status in (("/api/avdanyu/works/999", 404), ("/api/avdanyu/works/99999999999999999999", 404), ("/api/avdanyu/works?page=0", 400), ("/api/avdanyu/works?cast=bad", 400), ("/api/avdanyu/works?only_ltx=bad", 400), ("/api/avdanyu/works?person=bad", 400), ("/api/avdanyu/works?person=p1_" + "0" * 64, 404), ("/other", 404)):
                 with self.assertRaises(urllib.error.HTTPError) as error:
                     urllib.request.urlopen(base + path)
                 self.assertEqual(error.exception.code, status)

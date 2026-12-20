@@ -46,6 +46,7 @@ type LocalWork = {
   people: LocalPerson[]
   entities: LocalEntity[]
   local?: boolean
+  ltx?: boolean
 }
 
 type LocalWorkPage = {
@@ -58,6 +59,7 @@ type LocalWorkPage = {
   person: LocalPerson | null
   local_summary?: { matched: number; unmatched: number; ambiguous: number }
   local_error?: string
+  ltx_available?: boolean
 }
 
 type LocalStatus = {
@@ -148,14 +150,14 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
   const advancedFilterCount = LOCAL_FILTER_KEYS.filter(key => key !== 'q' && draft[key].trim()).length + (search.cast ? 1 : 0)
   const filterKey = JSON.stringify({
     filters: committedFilters, year: search.year, person: search.person, cast: search.cast,
-    order: search.order, seed: search.seed, size: pageSize, onlyLocal: search.onlyLocal
+    order: search.order, seed: search.seed, size: pageSize, onlyLocal: search.onlyLocal, onlyLtx: search.onlyLtx
   })
   const workParams = {
     q: search.q, code: search.code, director: search.director, actress: search.actress,
     actor: search.actor, maker: search.maker, label: search.label, series: search.series,
     genre: search.genre, year: search.year, person: search.person, cast: search.cast,
     order: search.order, seed: search.seed, page, page_size: pageSize,
-    only_local: search.onlyLocal ? '1' : undefined
+    only_local: search.onlyLocal ? '1' : undefined, only_ltx: search.onlyLtx ? '1' : undefined
   }
   const works = useQuery({
     queryKey: ['avdanyu', 'works', filterKey, page, search.onlyLocal ? localRevision : undefined],
@@ -191,7 +193,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
 
   function clearFilters() {
     setDraft(filterValues({}))
-    onSearchChange({ ...emptyFilters(), person: undefined, year: undefined, cast: undefined, onlyLocal: undefined, order: undefined, seed: undefined, page: undefined })
+    onSearchChange({ ...emptyFilters(), person: undefined, year: undefined, cast: undefined, onlyLocal: undefined, onlyLtx: undefined, order: undefined, seed: undefined, page: undefined })
   }
 
   function showPerson(person: LocalPerson) {
@@ -297,6 +299,16 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
             />
             只看本地
           </label>
+          <label className="avd-local-toggle" title={works.data?.ltx_available === false ? '当前 LTX 映射缺失或已过期' : '筛选原版官方及社区 LTX 索引中的作品'}>
+            <input
+              type="checkbox"
+              checked={Boolean(search.onlyLtx)}
+              disabled={works.data?.ltx_available === false && !search.onlyLtx}
+              onChange={event => onSearchChange({ onlyLtx: event.target.checked ? true : undefined, page: undefined })}
+            />
+            只看 LTX
+          </label>
+          {works.data?.ltx_available === false ? <span className="avd-stat">LTX 索引不可用</span> : null}
           <button type="button" className="avd-button avd-mobile-control" aria-expanded={localStatusOpen}
             aria-controls="avd-local-status" onClick={() => setLocalStatusOpen(value => !value)}>
             {localStatus.isError || localMatchError ? '本地状态异常' : localStatus.data?.cache_error ? '快照保存失败' :
@@ -366,6 +378,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
                 <MediaImage source={work.cover} alt="" width={600} className="object-cover" />
                 {work.published_date || work.date ? <span className="avd-date">{work.published_date || work.date}</span> : null}
                 {localReady && localIDs.has(work.id) ? <span className="avd-local-badge">本地</span> : null}
+                {work.ltx ? <span className={`avd-ltx-badge ${localReady && localIDs.has(work.id) ? 'below-local' : ''}`}>⚡ LTX</span> : null}
               </div>
               <div className="avd-card-info">
                 <div className="avd-card-title">{work.original_title || work.title || work.code}</div>

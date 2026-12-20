@@ -131,6 +131,8 @@
 .avd-card-poster { position: relative; flex: none; width: 100%; aspect-ratio: 3 / 2; overflow: hidden; background: var(--avd-panel2); }
 .avd-date { position: absolute; top: 6px; left: 6px; padding: 0 6px; border-radius: 6px; color: #fff; background: rgba(10, 14, 18, .78); font-size: 11px; line-height: 18px; }
 .avd-local-badge { position: absolute; top: 6px; right: 6px; padding: 0 7px; border-radius: 6px; color: #fff; background: #0a9a26; font-size: 11px; font-weight: 700; line-height: 18px; }
+.avd-ltx-badge { position: absolute; top: 6px; right: 6px; padding: 0 7px; border-radius: 6px; color: #fff; background: #e35469; font-size: 11px; font-weight: 700; line-height: 18px; }
+.avd-ltx-badge.below-local { top: 28px; }
 .avd-card-info { display: flex; min-width: 0; flex: 1; flex-direction: column; gap: 4px; padding: 8px 10px 10px; }
 .avd-card-title { display: -webkit-box; overflow: hidden; font-size: 12.5px; font-weight: 600; line-height: 1.4; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .avd-translation { color: var(--avd-blue); font-size: 12.5px; font-weight: 700; line-height: 1.5; }

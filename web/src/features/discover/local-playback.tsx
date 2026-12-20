@@ -48,7 +48,7 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
   const items = !revision || files.isError ? [] : (files.data?.items ?? [])
   const localTrailers = !revision || files.isError ? [] : (files.data?.trailers ?? [])
   const localKnown = Boolean(localUnconfigured) || (Boolean(revision) && !files.isPending && !files.isError)
-  const probeOnline = onlineRequested || (localKnown && localTrailers.length === 0)
+  const probeOnline = onlineRequested || !revision || files.isError || (localKnown && localTrailers.length === 0)
   const trailer = useQuery({
     queryKey: ['avdanyu', 'trailer', workId],
     queryFn: ({ signal }) => apiGet<{ state: 'available' | 'missing' | 'unavailable' | 'unsupported'; source?: 'local' | 'online' }>(
@@ -81,7 +81,7 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
   const trailerAvailable = localTrailers.length > 0 || onlineAvailable
   const trailerFailed = probeOnline && (trailer.isError || trailer.data?.state === 'unavailable')
   const trailerUnsupported = trailer.data?.state === 'unsupported'
-  const trailerPending = !localKnown || (probeOnline && trailer.isPending)
+  const trailerPending = localTrailers.length === 0 && (probeOnline ? trailer.isPending : !localKnown)
   const kind = playbackKindFor(mode, playing)
 
   function playLocal() {
@@ -113,9 +113,17 @@ export function LocalPlayback({ workId, revision, localUnconfigured, statusMessa
       aria-label={items.length > 1 && !fileId ? '选择正片播放版本' : '播放正片'}>
       <span aria-hidden="true">▶</span><span>{items.length > 1 && !fileId ? '选择版本' : '播放正片'}</span>
     </button>
-  ) : localKnown && trailerAvailable ? (
+  ) : trailerAvailable ? (
     <button type="button" className="avd-poster-play" onClick={() => playTrailer()} aria-label="播放预告片">
       <span aria-hidden="true">▶</span><span>预告片</span>
+    </button>
+  ) : trailerPending ? (
+    <button type="button" className="avd-poster-play" disabled aria-label="正在检查预告片">
+      <span aria-hidden="true">▶</span><span>检查预告…</span>
+    </button>
+  ) : trailerFailed ? (
+    <button type="button" className="avd-poster-play" onClick={() => void trailer.refetch()} aria-label="重试预告片">
+      <span aria-hidden="true">▶</span><span>重试预告</span>
     </button>
   ) : null
 

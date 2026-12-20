@@ -1,5 +1,6 @@
 """Read-only trailer lookup for the current catalogue work."""
 
+import json
 import re
 import time
 import urllib.error
@@ -11,18 +12,30 @@ from urllib.parse import urlsplit
 
 
 HOST = "media.javtrailers.com"
+DMM_HOST = "www.dmm.co.jp"
+PROBE_BUDGET_SECONDS = 15
 CODE = re.compile(r"[a-z0-9_-]{3,64}")
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (compatible; avdanyu-viewer/1.0)",
     "Referer": "https://javtrailers.com/",
     "Accept": "video/mp4, application/octet-stream, */*",
 }
+DMM_HEADERS = {"User-Agent": HEADERS["User-Agent"], "Referer": "https://www.dmm.co.jp/", "Accept": "*/*"}
+
+
+def allowed_url(url):
+    try:
+        target = urlsplit(url)
+        host = target.hostname or ""
+        return (target.scheme == "https" and not target.username and not target.password
+                and target.port in (None, 443) and (host == HOST or host.endswith(".dmm.co.jp")))
+    except ValueError:
+        return False
 
 
 class TrailerRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        target = urlsplit(newurl)
-        if target.scheme != "https" or target.hostname != HOST or target.username or target.password or target.port not in (None, 443):
+        if not allowed_url(newurl):
             raise urllib.error.HTTPError(newurl, 403, "invalid trailer redirect", headers, fp)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
@@ -72,6 +85,52 @@ class TrailerService:
         aliases = [p for p in files if trailer_key(p.stem) in keys]
         return aliases[0] if len(aliases) == 1 else None
 
+    def dmm_preview(self, code, deadline):
+        """Try the official player's MP4 for a validated catalogue CID."""
+        url = (f"https://{DMM_HOST}/service/digitalapi/-/html5_player/=/cid={code}/"
+               "mtype=AhRVVwUGWgI_/service=digital/floor=videoa/mode=part/")
+        request = urllib.request.Request(url, headers={**DMM_HEADERS, "Cookie": "age_check_done=1;"})
+        try:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None, "unavailable"
+            with self.opener.open(request, timeout=min(3, remaining)) as response:
+                if response.status != 200:
+                    return None, "unavailable"
+                html = response.read(1024 * 1024).decode("utf-8", "replace")
+            match = re.search(r"\bconst\s+args\s*=\s*(\{.*?\})\s*;", html, re.S)
+            if not match:
+                return None, "unavailable"
+            info = json.loads(match.group(1))
+            if not isinstance(info, dict):
+                return None, "unavailable"
+            bitrates = info.get("bitrates") if isinstance(info.get("bitrates"), list) else []
+            media = ""
+            for quality in ("576p", "432p", "404p", "720p"):
+                media = next((row.get("src", "") for row in bitrates if isinstance(row, dict)
+                              and quality in str(row.get("bitrate", "")) and isinstance(row.get("src"), str)), "")
+                if media:
+                    break
+            media = media or (info.get("src") if isinstance(info.get("src"), str) else "")
+            if media.startswith("//"):
+                media = "https:" + media
+            if not media:
+                return None, "unavailable"
+            if not allowed_url(media) or not (urlsplit(media).hostname or "").endswith(".dmm.co.jp"):
+                return None, "unavailable"
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None, "unavailable"
+            with self.opener.open(urllib.request.Request(media, headers={**DMM_HEADERS, "Range": "bytes=0-0"}), timeout=min(3, remaining)) as response:
+                kind = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
+                if response.status in (200, 206) and kind in ("video/mp4", "application/octet-stream", "binary/octet-stream"):
+                    return {"state": "available", "source": "online", "url": media}, "available"
+            return None, "unavailable"
+        except urllib.error.HTTPError as error:
+            return None, "missing" if error.code in (404, 410) else "unavailable"
+        except (OSError, ValueError, json.JSONDecodeError):
+            return None, "unavailable"
+
     def resolve(self, work, codes=None):
         codes = trailer_codes(work) if codes is None else codes
         try:
@@ -93,18 +152,23 @@ class TrailerService:
             if owner:
                 event = self.inflight[online] = Event()
         if not owner:
-            event.wait(15)
+            event.wait(PROBE_BUDGET_SECONDS + 3)
             with self.lock:
                 cached = self.cache.get(online)
                 return cached[1] if cached and cached[0] > time.monotonic() else {"state": "unavailable"}
         state = "missing"
         result = None
+        deadline = time.monotonic() + PROBE_BUDGET_SECONDS
         try:
             for code in online:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    state = "unavailable"
+                    break
                 url = f"https://{HOST}/litevideo/freepv/{code[0]}/{code[:3]}/{code}/{code}_dmb_w.mp4"
                 request = urllib.request.Request(url, headers={**HEADERS, "Range": "bytes=0-0"})
                 try:
-                    with self.opener.open(request, timeout=3) as response:
+                    with self.opener.open(request, timeout=min(3, remaining)) as response:
                         media_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
                         if response.status in (200, 206) and media_type in ("video/mp4", "application/octet-stream", "binary/octet-stream"):
                             result = {"state": "available", "source": "online", "url": url}
@@ -114,6 +178,11 @@ class TrailerService:
                     if error.code not in (404, 410):
                         state = "unavailable"
                 except (OSError, ValueError):
+                    state = "unavailable"
+                result, fallback_state = self.dmm_preview(code, deadline)
+                if result:
+                    break
+                if fallback_state == "unavailable":
                     state = "unavailable"
         except Exception:
             result = {"state": "unavailable"}
@@ -130,7 +199,10 @@ class TrailerService:
         return result
 
     def open_online(self, url, range_header=None):
-        headers = dict(HEADERS)
+        if not allowed_url(url):
+            raise ValueError("invalid trailer URL")
+        host = urlsplit(url).hostname or ""
+        headers = dict(DMM_HEADERS if host.endswith(".dmm.co.jp") else HEADERS)
         if range_header:
             headers["Range"] = range_header
         return self.opener.open(urllib.request.Request(url, headers=headers), timeout=30)

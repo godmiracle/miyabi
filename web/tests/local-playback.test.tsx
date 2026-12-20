@@ -9,14 +9,20 @@ const fixture = vi.hoisted(() => ({
   trailers: [] as { id: string; name: string; source: string; path: string }[],
   error: false,
   pending: false,
+  trailerPending: false,
+  trailerEnabled: false,
   trailer: 'missing' as 'available' | 'missing' | 'unavailable' | 'unsupported'
 }))
 
 vi.mock('@/api/client', () => ({ apiGet: vi.fn(), describeApiError: () => '获取本地文件失败' }))
 vi.mock('@tanstack/react-query', () => ({
-  useQuery: ({ queryKey }: { queryKey: string[] }) => queryKey[1] === 'trailer'
-    ? { data: { state: fixture.trailer }, isError: false, isPending: false, refetch: vi.fn() }
-    : { data: { items: fixture.items, trailers: fixture.trailers }, isError: fixture.error, isPending: fixture.pending, refetch: vi.fn() },
+  useQuery: ({ queryKey, enabled }: { queryKey: string[]; enabled?: boolean }) => {
+    if (queryKey[1] === 'trailer') {
+      fixture.trailerEnabled = Boolean(enabled)
+      return { data: enabled ? { state: fixture.trailer } : undefined, isError: false, isPending: !enabled || fixture.trailerPending, refetch: vi.fn() }
+    }
+    return { data: { items: fixture.items, trailers: fixture.trailers }, isError: fixture.error, isPending: fixture.pending, refetch: vi.fn() }
+  },
   useMutation: () => ({ mutate: vi.fn(), reset: vi.fn(), isPending: false, isError: false })
 }))
 
@@ -27,7 +33,7 @@ const render = (revision?: string, localUnconfigured = false) => renderToStaticM
   </LocalPlayback>
 )
 
-beforeEach(() => { fixture.items = []; fixture.trailers = []; fixture.error = false; fixture.pending = false; fixture.trailer = 'missing' })
+beforeEach(() => { fixture.items = []; fixture.trailers = []; fixture.error = false; fixture.pending = false; fixture.trailerPending = false; fixture.trailerEnabled = false; fixture.trailer = 'missing' })
 
 test('no scan shows the poster and keeps playback unavailable', () => {
   fixture.items = [file('ABC-001.strm', 'a')]
@@ -75,23 +81,32 @@ test('local playback takes precedence over an available trailer', () => {
   assert.match(html, /▷ 预告片/)
 })
 
-test('the trailer is the poster action only after local files are checked', () => {
+test('online trailer remains available while local files are not ready or fail', () => {
   fixture.trailer = 'available'
   assert.match(render('1:time'), /aria-label="播放预告片"/)
-  assert.doesNotMatch(render(), /class="avd-poster-play"/)
+  assert.match(render(), /aria-label="播放预告片"/)
+  assert.equal(fixture.trailerEnabled, true)
   assert.match(render(undefined, true), /aria-label="播放预告片"/)
   fixture.error = true
-  assert.doesNotMatch(render('1:time'), /class="avd-poster-play"/)
+  assert.match(render('1:time'), /aria-label="播放预告片"/)
+  assert.equal(fixture.trailerEnabled, true)
 })
 
-test('missing and failed trailer checks never display a fake poster action', () => {
+test('missing trailers stay hidden while network failures allow a retry', () => {
   assert.doesNotMatch(render('1:time'), /class="avd-poster-play"/)
   fixture.trailer = 'unsupported'
   assert.match(render('1:time'), /预告暂不支持/)
   fixture.trailer = 'unavailable'
   const html = render('1:time')
   assert.match(html, /预告片检查暂不可用/)
-  assert.doesNotMatch(html, /class="avd-poster-play"/)
+  assert.match(html, /aria-label="重试预告片"/)
+})
+
+test('the poster shows a checking state while an online preview is being resolved', () => {
+  fixture.trailerPending = true
+  const html = render('1:time')
+  assert.match(html, /aria-label="正在检查预告片"/)
+  assert.match(html, /检查预告…/)
 })
 
 test('a trailer inside the matched work folder takes priority over online preview', () => {
@@ -102,6 +117,7 @@ test('a trailer inside the matched work folder takes priority over online previe
   assert.match(html, /本地预告/)
   assert.match(html, /aria-label="播放正片"/)
   assert.match(html, /检查在线预告/)
+  assert.equal(fixture.trailerEnabled, false)
 })
 
 test('a local trailer can be the poster action without a local main file', () => {
