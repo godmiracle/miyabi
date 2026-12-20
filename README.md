@@ -19,30 +19,26 @@ AV Atlas uses an avdanyu-based local catalogue to browse a poster wall from SQLi
 
 ## Quick Start
 
-The published images target `linux/amd64`, including the Intel N100 UGREEN DXP4800. Prepare a NAS directory containing `avdanyu.db`, `avdanyu-index.db`, and optionally `translations.json`. These databases must be from the same snapshot; stop the data updater before exporting them. See the [local catalogue guide](README_AVDANYU.md) for a safe export. The images do not contain your database.
+The single-container image targets `linux/amd64`, including the Intel N100 UGREEN DXP4800. Prepare a NAS directory containing `avdanyu.db`, `avdanyu-index.db`, and optionally `translations.json`. These databases must be from the same snapshot; stop the data updater before exporting them. See the [local catalogue guide](README_AVDANYU.md) for a safe export. The image does not contain your database.
 
 On UGOS Pro, open **Docker → Project → Create** and paste the following Compose configuration:
 
 ```yaml
 services:
   miyabi:
-    image: ghcr.io/godmiracle/miyabi-avdanyu:latest
+    image: ghcr.io/godmiracle/miyabi-avdanyu:single
     restart: unless-stopped
+    stop_grace_period: 30s
     ports:
       - "18080:8080"
     environment:
       MIYABI_ACCESS_PASSWORD: "REPLACE_WITH_A_STRONG_PASSWORD"
-      MIYABI_AVDANYU_URL: http://avdanyu:8090
+      AVDANYU_UID: "65534"
+      AVDANYU_GID: "65534"
+      # Optional: supplementary numeric group IDs, e.g. "100,101"
+      # AVDANYU_GROUPS: "100,101"
     volumes:
       - miyabi-data:/app/data
-    depends_on:
-      - avdanyu
-
-  avdanyu:
-    image: ghcr.io/godmiracle/miyabi-avdanyu-catalogue:latest
-    restart: unless-stopped
-    user: "65534:65534"
-    volumes:
       - type: bind
         source: "/volume1/docker/miyabi/avdanyu-data"
         target: /data
@@ -52,11 +48,11 @@ volumes:
   miyabi-data:
 ```
 
-Replace `REPLACE_WITH_A_STRONG_PASSWORD` with a strong, unique password and change `source` to the actual existing NAS data directory. Do not share the configured password; escape `$` as `$$` in Compose. Change the left side of `18080:8080` if the NAS port is in use. If access is denied, ensure UID:GID `65534:65534` can read the directory, or set it to an authorized UID:GID.
+Replace `REPLACE_WITH_A_STRONG_PASSWORD` with a strong, unique password and change `source` to the actual existing NAS data directory. Do not share the configured password; escape `$` as `$$` in Compose. Change the left side of `18080:8080` if the NAS port is in use. If access is denied, ensure UID:GID `65534:65534` can read the directory, or set `AVDANYU_UID` and `AVDANYU_GID` to authorized numeric values. Do not apply the old catalogue service's `user:` to the whole container.
 
-Deploy the project and confirm both containers are running. Open `http://<NAS-IP>:18080` and sign in to open the local catalogue. Other features remain available in the viewer's **Toolbox**. The catalogue directory is read-only; Miyabi settings and image cache persist in the `miyabi-data` volume. The data service is not exposed separately. UGOS interfaces vary by version; see the [UGREEN Compose guide](https://support.ugnas.com/knowledgecenter/detail/article/en-US/411).
+Deploy the project and confirm the single container is running and healthy. Open `http://<NAS-IP>:18080` and sign in to open the local catalogue. Other features remain available in the viewer's **Toolbox**. The catalogue directory is read-only; Miyabi settings and image cache persist in the `miyabi-data` volume. The internal data service is not exposed separately. UGOS interfaces vary by version; see the [UGREEN Compose guide](https://support.ugnas.com/knowledgecenter/detail/article/en-US/411).
 
-After a successful GitHub Actions build, pull both images and redeploy the project to update. Existing containers do not update automatically, and automatic catalogue updates are not implemented yet. For command-line deployment with `.env`, see the [detailed guide](README_AVDANYU.md). For an external connection, use a VPN or HTTPS reverse proxy and keep the access password enabled.
+When migrating from the previous two-container setup, retain the existing project name, port, password, `miyabi-data` volume, database path and media mounts; keep a copy of the old Compose file for rollback. Do not delete the data volume or the source databases. After a successful GitHub Actions build, pull the `:single` image and redeploy the project to update. The old two-container `:latest` image is not overwritten. Existing containers do not update automatically, and automatic catalogue updates are not implemented yet. For command-line deployment with `.env`, see the [detailed guide](README_AVDANYU.md). For an external connection, use a VPN or HTTPS reverse proxy and keep the access password enabled.
 
 ## Configuration
 

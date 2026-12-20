@@ -32,23 +32,20 @@ Miyabi 支持直接对接 115、光鸭、PikPak 和本地影片进行刮削、�
 ```yaml
 services:
   miyabi:
-    image: ghcr.io/godmiracle/miyabi-avdanyu:latest
+    image: ghcr.io/godmiracle/miyabi-avdanyu:single
     restart: unless-stopped
+    stop_grace_period: 30s
     ports:
       - "18080:8080"
     environment:
       MIYABI_ACCESS_PASSWORD: "REPLACE_WITH_A_STRONG_PASSWORD"
-      MIYABI_AVDANYU_URL: http://avdanyu:8090
+      # 按需改成可读取作品数据的 NAS 用户和用户组数字 ID
+      AVDANYU_UID: "65534"
+      AVDANYU_GID: "65534"
+      # 旧数据服务使用 group_add 时，按需填写数字组 ID，例如 "100,101"
+      # AVDANYU_GROUPS: "100,101"
     volumes:
       - miyabi-data:/app/data
-    depends_on:
-      - avdanyu
-
-  avdanyu:
-    image: ghcr.io/godmiracle/miyabi-avdanyu-catalogue:latest
-    restart: unless-stopped
-    user: "65534:65534"
-    volumes:
       - type: bind
         source: "/volume1/docker/miyabi/avdanyu-data"
         target: /data
@@ -62,13 +59,15 @@ volumes:
 
 - 将 `REPLACE_WITH_A_STRONG_PASSWORD` 换成自己的强密码；不要分享包含真实密码的配置或截图。密码中的 `$` 需在 Compose 中写成 `$$`。
 - 将 `source` 的示例路径换成绿联文件管理器中**实际存在的数据目录路径**，不要直接照搬 `/volume1`。
-- `18080` 是 NAS 访问端口；如已被占用，可修改左侧端口。数据服务默认以 `65534:65534` 读取目录；若出现权限错误，请改为有读取权限的 UID:GID 或调整目录权限。
+- `18080` 是 NAS 访问端口；如已被占用，可修改左侧端口。容器内数据服务默认以 `65534:65534` 读取目录；若出现权限错误，请将 `AVDANYU_UID` / `AVDANYU_GID` 改为有读取权限的数字 ID 或在文件管理器调整目录权限。不要将旧数据服务的 `user:` 原样放到整个容器上。
 
-点击「立即部署」，等待两份镜像下载完成，并在 Docker 的「容器」页面确认 `miyabi` 和 `avdanyu` 均在运行。浏览器访问 `http://<NAS-IP>:18080`，输入密码后直接进入本地作品墙；其他功能从顶部「工具箱」进入。作品数据只读挂载；Miyabi 配置与图片缓存保存在 `miyabi-data` 数据卷中，数据服务不会单独暴露端口。界面名称可能随 UGOS Pro 版本不同，详见[绿联官方指南](https://support.ugnas.com/knowledgecenter/detail/article/zh-CN/411)。
+点击「立即部署」，等待一份镜像下载完成，并在 Docker 的「容器」页面确认 `miyabi` 运行且健康。浏览器访问 `http://<NAS-IP>:18080`，输入密码后直接进入本地作品墙；其他功能从顶部「工具箱」进入。作品数据只读挂载；Miyabi 配置与图片缓存保存在 `miyabi-data` 数据卷中，容器内数据服务只监听本机，不单独暴露端口。界面名称可能随 UGOS Pro 版本不同，详见[绿联官方指南](https://support.ugnas.com/knowledgecenter/detail/article/zh-CN/411)。
+
+**从旧双容器迁移：**先备份现有 Compose 配置，停止旧项目，在原项目中更新 Compose 并重新部署；保留原有端口、密码、`miyabi-data:/app/data` 数据卷、作品数据 `source` 路径，以及原有媒体挂载。你的媒体目录如果原来是 `/volume1/A1/115:/mnt/media`，请在新 `miyabi` 的 `volumes` 中原样保留这一行；如已有 `MIYABI_AVDANYU_MEDIA_DIR`，也保留原值。确认旧 `avdanyu` 容器已停止，不要勾选删除数据卷或删除原数据库；保留旧配置与镜像可用于回滚。更详细的迁移步骤见[单容器迁移说明](README_AVDANYU.md#从旧双容器迁移)。
 
 ### 3. 更新与数据说明
 
-GitHub Actions 构建成功后，在绿联 Docker 中拉取两份最新镜像并重新部署项目；已运行的容器不会随着仓库更新而自动更新。作品数据自动更新尚未实现。使用命令行和 `.env` 部署的方式见[详细说明](README_AVDANYU.md)。异地访问建议使用 VPN 或 HTTPS 反向代理，并保留访问密码。
+GitHub Actions 构建成功后，在绿联 Docker 中拉取 `:single` 镜像并重新部署项目；已运行的容器不会随着仓库更新而自动更新。旧双容器使用的 `:latest` 不会被单容器版本覆盖。作品数据自动更新尚未实现。使用命令行和 `.env` 部署的方式见[详细说明](README_AVDANYU.md)。异地访问建议使用 VPN 或 HTTPS 反向代理，并保留访问密码。
 
 如需使用「只看本地」和网页播放，还需把 NAS 的 STRM／视频目录只读挂载到 `miyabi` 容器，并设置 `MIYABI_AVDANYU_MEDIA_DIR`；完整 Compose 片段及扫描说明见[本地筛选配置](README_AVDANYU.md#配置只看本地)。不需要给容器启用 `privileged`，也不需要复制媒体文件。
 

@@ -1,6 +1,6 @@
 # AV Atlas 本地作品展示
 
-AV Atlas 基于 Miyabi，登录后直接在根地址打开参考 avdanyu-viewer 的本地作品墙。页面读取 NAS 上的 SQLite 数据，支持原版风格的筛选栏、分页、海报墙和右侧详情抽屉。顶部“工具箱”保留媒体库、影片、演员、关注、JavDB 探索、搜索、观看历史和设置入口；这些功能页也使用 viewer 的顶部导航和配色。项目改名不改变已有镜像、Compose 服务名称和环境变量。
+AV Atlas 基于 Miyabi，登录后直接在根地址打开参考 avdanyu-viewer 的本地作品墙。页面读取 NAS 上的 SQLite 数据，支持原版风格的筛选栏、分页、海报墙和右侧详情抽屉。顶部“工具箱”保留媒体库、影片、演员、关注、JavDB 探索、搜索、观看历史和设置入口；这些功能页也使用 viewer 的顶部导航和配色。单容器版本使用同一个公开镜像的 `:single` 标签，Compose 服务仍叫 `miyabi`；原双容器的 `:latest` 不会被覆盖。
 
 本地作品墙支持只读扫描已配置目录中的 STRM 和视频文件，在匹配的海报上显示「本地」，并提供「只看本地」筛选。此扫描不读取 STRM 地址、不验证视频能否播放，也不更新作品数据库。工具箱中的原有媒体库与播放功能仍保留。作品封面主要使用数据库中的在线地址，需要容器能够访问图片来源；没有封面或图片访问失败时显示占位图。
 
@@ -33,7 +33,7 @@ AV Atlas 基于 Miyabi，登录后直接在根地址打开参考 avdanyu-viewer 
 └── trailer_media/          # 可选，本地预告片，例如 ABC-001.mp4
 ```
 
-`avdanyu.db` 和 `avdanyu-index.db` 必须来自同一版本。复制前先停止正在修改这两份数据库的服务，再使用下面的工具通过 SQLite 备份机制导出副本，避免遗漏 WAL 中尚未合并的数据。**两个数据库分别备份，因此必须先停止更新，保证它们属于同一版本。** 数据目录会以只读方式挂载，展示服务不会更新源数据库。更新数据副本或翻译后，请重启数据服务。
+`avdanyu.db` 和 `avdanyu-index.db` 必须来自同一版本。复制前先停止正在修改这两份数据库的服务，再使用下面的工具通过 SQLite 备份机制导出副本，避免遗漏 WAL 中尚未合并的数据。**两个数据库分别备份，因此必须先停止更新，保证它们属于同一版本。** 数据目录会以只读方式挂载，展示服务不会更新源数据库。更新数据副本或翻译后，请重启单容器。
 
 在本机停止 avdanyu 数据更新后，可用系统 Python 执行：
 
@@ -51,9 +51,19 @@ python3 avdanyu_catalogue/export_snapshot.py /原始/avdanyu-data /一个尚不�
 
 下方是命令行方式：将 `compose.ghcr.yml` 放在 NAS 的项目目录，并在同目录创建 `.env`。GUI 的示例直接填写路径与密码，不依赖 `.env`。
 
-镜像由 GitHub Actions 在 `feat/avdanyu-display` 分支更新时构建，标签为 `avdanyu-display`；`master` 的构建使用 `latest` 标签。两份镜像还会使用相同的 `sha-完整提交号` 标签，便于选择同一源码版本。相同提交重新构建时，该标签的镜像可能变化；如需严格固定，需将 Compose 中两项 `image` 分别改为对应镜像的 `@sha256:摘要` 格式，不能通过共用的 `MIYABI_IMAGE_TAG` 设置。当前仅构建绿联 DXP4800 的 N100 所使用的 `linux/amd64` 架构。请等待 GitHub Actions 全部成功后再更新镜像。
+单容器镜像由 GitHub Actions 在 `feat/avdanyu-display` 分支构建 `single-preview` 标签，在 `master` 构建 `single` 标签；另有 `single-sha-完整提交号` 标签。相同提交重新构建时镜像可能变化；如需严格固定，需将 Compose 的 `image` 改为 `@sha256:摘要` 格式。当前仅构建绿联 DXP4800 的 N100 所使用的 `linux/amd64` 架构。请等待 GitHub Actions 全部成功后再更新镜像。
 
-本仓库的两份镜像包已公开，NAS 拉取时不需要登录 GHCR。镜像只包含项目代码，不包含本地数据库或 `.env`；GitHub 镜像包一旦公开，不能再改回私有。
+单容器复用现有的公开镜像包，NAS 拉取时不需要登录 GHCR；旧双容器的 `latest` 与 `avdanyu-display` 标签保留，不会被单容器构建覆盖。镜像只包含项目代码，不包含本地数据库或 `.env`。
+
+### 从旧双容器迁移
+
+1. 在绿联 Docker 的旧项目中保存一份原 Compose 配置用于回滚，密码属于敏感信息，不要分享截图。确认原有项目名、端口、`miyabi-data:/app/data` 数据卷、作品数据的宿主机路径、媒体挂载及相关环境变量。
+2. 停止旧项目，**不要删除数据卷或原数据库**。在原项目内更新 Compose：使用 `ghcr.io/godmiracle/miyabi-avdanyu:single`，把原 `avdanyu` 服务的作品数据挂载移动到 `miyabi` 服务的 `/data`，保留 `read_only: true`；不再配置独立 `avdanyu` 服务和 `depends_on`。如旧服务设置了 `user: "UID:GID"`，把数字分别写入 `miyabi.environment` 的 `AVDANYU_UID` 和 `AVDANYU_GID`，不要将该 `user:` 套到整个容器。如旧数据服务依赖 `group_add` 的补充组，需将对应**数字**组 ID 写为 `AVDANYU_GROUPS: "100,101"` 等值；单容器启动后仍需在 NAS 上确认 ACL 和读取权限。
+3. 保留旧 `miyabi` 的端口、密码、`miyabi-data:/app/data` 和其他环境变量，并设置 `stop_grace_period: 30s` 让服务有时间完成优雅退出。媒体目录如原为 `/volume1/A1/115:/mnt/media`，把这一挂载原样保留在新 `miyabi` 中；如果之前配置了 `MIYABI_AVDANYU_MEDIA_DIR`，同样保留原值。`MIYABI_AVDANYU_URL` 和 `AVDANYU_HOST` 不需要设置：启动器会把两个内部服务固定连接到容器内的 `127.0.0.1`，不会连接旧的 `avdanyu:8090`。
+4. 拉取 `:single` 并重新部署，在同一项目中确认仅单容器在运行且健康、旧 `avdanyu` 已停止，再验证登录、全部作品、只看本地和预告。**重建前后必须使用同一个项目名称和同一个实际数据卷**；改项目名可能导致 Compose 创建新的空卷。数据库和媒体文件不需要迁移。
+5. 如需回滚，停止单容器，恢复保存的旧 Compose 和原双镜像标签后重新部署，沿用同一个数据卷及原挂载。不要同时运行两套会共用端口和可写应用数据的服务。
+
+默认容器主进程沿用旧网页服务的运行身份，数据子进程单独按 `AVDANYU_UID`、`AVDANYU_GID` 和可选的 `AVDANYU_GROUPS` 降权运行，无需 `privileged`。如主动为**整个容器**设置非 root `user:`，则这组 UID:GID 必须与容器用户一致，所需补充组还必须由容器的 `group_add` 提供；同时需要确保该用户可以写入 `/app/data`。
 
 ### 配置「只看本地」
 
@@ -102,9 +112,10 @@ AVDANYU_DATA_DIR=/NAS/作品数据目录
 MIYABI_ACCESS_PASSWORD=自行设置的访问密码
 # 可选，默认为 8080
 MIYABI_PORT=8080
-# 可选：设置能够读取数据目录的 NAS 用户和用户组数字 ID
+# 可选：设置容器内数据服务用于读取数据目录的 NAS 用户和用户组数字 ID
 # AVDANYU_UID=1026
 # AVDANYU_GID=100
+# AVDANYU_GROUPS=100,101
 ```
 
 不要分享 `.env` 或其中的密码。若数据服务提示权限不足，请检查挂载目录及文件的读取权限，并按需填写该用户的 UID、GID。
@@ -115,11 +126,11 @@ MIYABI_PORT=8080
 docker compose -f compose.ghcr.yml pull && docker compose -f compose.ghcr.yml up -d
 ```
 
-后续更新也执行这条命令；前一步成功后才会启动容器，仓库有新提交不会自动更新已运行的容器。默认拉取 `master` 构建的 `latest` 标签；如需选择特定源码版本或功能分支镜像，可在 `.env` 里分别设置 `MIYABI_IMAGE_TAG=sha-完整提交号` 或 `MIYABI_IMAGE_TAG=avdanyu-display`。
+后续更新也执行这条命令；前一步成功后才会启动容器，仓库有新提交不会自动更新已运行的容器。默认拉取 `master` 构建的 `single` 标签；如需选择特定源码版本或功能分支镜像，可在 `.env` 里设置 `MIYABI_IMAGE_TAG=single-sha-完整提交号` 或 `MIYABI_IMAGE_TAG=single-preview`。如果旧 `.env` 将 `MIYABI_IMAGE_TAG` 固定为 `latest`、`avdanyu-display` 或旧版 `sha-...`，迁移时必须改成单容器标签，否则会拉到旧版双容器镜像。
 
-打开 `http://NAS地址:8080`，登录后直接进入本地作品墙。Miyabi 的配置与图片缓存保存在 Docker 的 `miyabi-data` 卷中；两个 SQLite 文件与翻译文件仍保存在 NAS 的挂载目录。数据服务不单独暴露端口。
+打开 `http://NAS地址:8080`，登录后直接进入本地作品墙。Miyabi 的配置与图片缓存保存在 Docker 的 `miyabi-data` 卷中；两个 SQLite 文件与翻译文件仍保存在 NAS 的挂载目录。两个服务由启动器共同管理，任一服务意外退出时容器会退出并由 Docker 按重启策略处理；健康检查会检查网页和内部数据服务。
 
-如需自行构建而不使用 GHCR，仍可复制项目源码到 NAS，使用原有的 `compose.avdanyu.yml` 并执行 `docker compose -f compose.avdanyu.yml up --build -d`。
+如需自行构建而不使用 GHCR，仍可复制项目源码到 NAS，使用单容器 `compose.avdanyu.yml` 并执行 `docker compose -f compose.avdanyu.yml up --build -d`。
 
 远程使用时，应通过 VPN 或配置 HTTPS 的反向代理访问，并保留 Miyabi 访问密码。不要把数据服务单独暴露到外网。
 

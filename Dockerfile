@@ -38,27 +38,32 @@ RUN --mount=type=cache,target=/go/pkg/mod \
     go test -v -mod=readonly ./internal/api -run '^TestAvdanyu' && \
     GOOS=$TARGETOS GOARCH=$TARGETARCH go build -mod=readonly -trimpath -ldflags="-s -w" -o /out/miyabi ./cmd
 
-FROM scratch AS runtime
+FROM python:3.13-slim AS runtime
 
 WORKDIR /app
 COPY --from=server-builder /out/miyabi /app/miyabi
 COPY LICENSE /app/LICENSE
-# The static binary still needs CA certificates for HTTPS and tzdata for TZ.
+COPY avdanyu_catalogue/server.py avdanyu_catalogue/trailers.py avdanyu_catalogue/dmm_series.py /app/catalogue/
+COPY avdanyu_catalogue/container_entry.py /app/container_entry.py
+# Both services need CA certificates for HTTPS and tzdata for TZ.
 COPY --from=server-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=server-builder /usr/share/zoneinfo /usr/share/zoneinfo
 
-ENV MIYABI_LISTEN=":8080" MIYABI_DATA_DIR="/app/data" MIYABI_LOG_LEVEL="info"
+ENV MIYABI_LISTEN=":8080" MIYABI_DATA_DIR="/app/data" MIYABI_LOG_LEVEL="info" \
+    AVDANYU_DATA_DIR="/data" AVDANYU_PORT="8090" PYTHONDONTWRITEBYTECODE="1" PYTHONUNBUFFERED="1"
 
 VOLUME ["/app/data"]
 EXPOSE 8080
 
-ENTRYPOINT ["/app/miyabi"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+  CMD ["python", "/app/container_entry.py", "--healthcheck"]
+ENTRYPOINT ["python", "-u", "/app/container_entry.py"]
 
 ARG VERSION=dev
 ARG REVISION=unknown
 
-LABEL org.opencontainers.image.title="Miyabi" \
-      org.opencontainers.image.description="Self-hosted Jav media manager with 115/Guangya playback, scraping, subscriptions and Emby support" \
+LABEL org.opencontainers.image.title="AV Atlas" \
+      org.opencontainers.image.description="AV Atlas single-container catalogue and media viewer" \
       org.opencontainers.image.source="https://github.com/ppxb/miyabi" \
       org.opencontainers.image.version="${VERSION}" \
       org.opencontainers.image.revision="${REVISION}"
