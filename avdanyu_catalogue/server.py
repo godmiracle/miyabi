@@ -8,6 +8,7 @@ import os
 import re
 import sqlite3
 import unicodedata
+import urllib.error
 from collections import defaultdict
 from contextlib import closing
 from functools import lru_cache
@@ -16,6 +17,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
+
+from trailers import TrailerService, trailer_codes, trailer_key
 
 
 LOG = logging.getLogger("avdanyu_catalogue")
@@ -272,6 +275,7 @@ class Catalogue:
         self._indexes = None
         self._indexes_lock = Lock()
         self._local_lock = Lock()
+        self.trailers = TrailerService(self.data_dir)
 
     def identity_indexes(self):
         """Build read-only lookup maps; SQLite row IDs are only temporary references."""
@@ -531,6 +535,25 @@ class Catalogue:
             raise CatalogueError("数据正在更新，请稍后重试。")
         return {"codes": list(associations[3].get(work_id, ()))}
 
+    def unique_trailer_codes(self, work_id, work):
+        fingerprint, _, by_stable, _ = self.identity_indexes()
+        if isinstance(work_id, str):
+            work_id = by_stable.get(work_id)
+        if work_id is None:
+            return ()
+        safe, matches = [], {}
+        with closing(read_only_connection(self.index)) as conn:
+            for code in trailer_codes(work):
+                strict = trailer_key(code)
+                if strict not in matches:
+                    rows = conn.execute("SELECT work_id, code_token FROM work_codes WHERE code_key = ?", (code_key(code),))
+                    matches[strict] = {row_id for row_id, token in rows if trailer_key(token) == strict}
+                if matches[strict] == {work_id}:
+                    safe.append(code)
+        if fingerprint != (db_fingerprint(self.source), db_fingerprint(self.index)):
+            raise CatalogueError("数据正在更新，请稍后重试。")
+        return tuple(safe)
+
     def get_work(self, work_id):
         fingerprint, by_row, by_stable, _ = self.identity_indexes()
         if isinstance(work_id, str):
@@ -581,7 +604,8 @@ def make_handler(catalogue):
                 self.send_header("Content-Length", str(len(body)))
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
-                self.wfile.write(body)
+                if getattr(self, "command", "GET") != "HEAD":
+                    self.wfile.write(body)
             except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                 # The gateway or browser has already gone away; do not attempt a
                 # second response or report the disconnect as a database error.
@@ -590,6 +614,103 @@ def make_handler(catalogue):
 
         def do_GET(self):
             self.handle_request()
+
+        def do_HEAD(self):
+            if re.fullmatch(r"/api/avdanyu/works/(?:[0-9]+|w1_[0-9a-f]{64})/trailer/media", urlsplit(self.path).path):
+                self.handle_request()
+            else:
+                self.send_error(405)
+
+        def trailer_media(self, result):
+            if result["state"] != "available":
+                self.respond(503 if result["state"] == "unavailable" else 404, {"error": "预告片暂不可用。"})
+                return
+            range_header = self.headers.get("Range", "")
+            if range_header and (len(range_header) > 128 or not re.fullmatch(r"bytes=(?:\d+-\d*|-\d+)", range_header)):
+                self.send_response(416)
+                self.end_headers()
+                return
+            headers_sent = False
+            try:
+                if result["source"] == "local":
+                    with result["path"].open("rb") as file:
+                        size = os.fstat(file.fileno()).st_size
+                        start, end = 0, size - 1
+                        if range_header:
+                            first, last = range_header[6:].split("-", 1)
+                            if first:
+                                start, end = int(first), min(int(last), end) if last else end
+                            else:
+                                start = max(size - int(last), 0)
+                            if start > end or start >= size:
+                                self.send_response(416)
+                                self.send_header("Content-Range", f"bytes */{size}")
+                                self.end_headers()
+                                return
+                        self.send_response(206 if range_header else 200)
+                        self.send_header("Content-Type", "video/mp4")
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        self.send_header("Accept-Ranges", "bytes")
+                        self.send_header("Content-Length", str(end - start + 1))
+                        if range_header:
+                            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                        self.send_header("Cache-Control", "private, no-store")
+                        self.end_headers()
+                        headers_sent = True
+                        if self.command != "HEAD":
+                            file.seek(start)
+                            remaining = end - start + 1
+                            while remaining > 0:
+                                chunk = file.read(min(64 * 1024, remaining))
+                                if not chunk:
+                                    break
+                                self.wfile.write(chunk)
+                                remaining -= len(chunk)
+                else:
+                    with catalogue.trailers.open_online(result["url"], range_header) as response:
+                        media_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
+                        if response.status not in (200, 206) or media_type not in ("video/mp4", "application/octet-stream", "binary/octet-stream"):
+                            catalogue.trailers.invalidate(result["url"])
+                            self.respond(503, {"error": "预告片来源未返回视频。"})
+                            return
+                        self.send_response(response.status)
+                        self.send_header("Content-Type", "video/mp4")
+                        self.send_header("X-Content-Type-Options", "nosniff")
+                        for header in ("Content-Length", "Content-Range", "Accept-Ranges"):
+                            value = response.headers.get(header)
+                            if value:
+                                self.send_header(header, value)
+                        self.send_header("Cache-Control", "private, no-store")
+                        self.end_headers()
+                        headers_sent = True
+                        if self.command != "HEAD":
+                            while True:
+                                chunk = response.read(64 * 1024)
+                                if not chunk:
+                                    break
+                                self.wfile.write(chunk)
+            except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                self.close_connection = True
+            except urllib.error.HTTPError as error:
+                if not headers_sent and error.code == 416:
+                    self.send_response(416)
+                    content_range = error.headers.get("Content-Range", "") if error.headers else ""
+                    if re.fullmatch(r"bytes \*/\d+", content_range):
+                        self.send_header("Content-Range", content_range)
+                    self.end_headers()
+                elif not headers_sent:
+                    if result["source"] == "online":
+                        catalogue.trailers.invalidate(result["url"])
+                    self.respond(503, {"error": "预告片暂不可用，请稍后重试。"})
+                else:
+                    self.close_connection = True
+            except OSError:
+                if result["source"] == "online":
+                    catalogue.trailers.invalidate(result["url"])
+                if headers_sent:
+                    self.close_connection = True
+                else:
+                    self.respond(503, {"error": "预告片暂不可用，请稍后重试。"})
 
         def do_POST(self):
             request = urlsplit(self.path)
@@ -642,6 +763,21 @@ def make_handler(catalogue):
                         local_codes=local_codes, only_local=local_filter == "1",
                     )
                     self.respond(200, result)
+                    return
+                match = re.fullmatch(r"/api/avdanyu/works/([0-9]+|w1_[0-9a-f]{64})/trailer(/media)?", request.path)
+                if match:
+                    work_id = match.group(1)
+                    if work_id.isdecimal():
+                        work_id = int(work_id)
+                    work = catalogue.get_work(work_id) if isinstance(work_id, str) or work_id <= 2**63 - 1 else None
+                    if not work:
+                        self.respond(404, {"error": "作品不存在。"})
+                        return
+                    result = catalogue.trailers.resolve(work, catalogue.unique_trailer_codes(work_id, work))
+                    if match.group(2):
+                        self.trailer_media(result)
+                    else:
+                        self.respond(200, {key: result[key] for key in ("state", "source") if key in result})
                     return
                 match = re.fullmatch(r"/api/avdanyu/works/([0-9]+|w1_[0-9a-f]{64})", request.path)
                 if match:

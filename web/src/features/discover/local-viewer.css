@@ -104,6 +104,8 @@
 .avd-toolbox-menu a:hover, .avd-toolbox-menu button:hover { color: var(--avd-blue); background: var(--avd-panel2); }
 .avd-main { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: 10px; padding: 12px 16px; }
 .avd-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: 8px; }
+.avd-mobile-control { display: none; }
+.avd-advanced-filters, .avd-pager-tools { display: contents; }
 .avd-search-field { display: inline-flex; width: 128px; align-items: center; gap: 4px; height: 32px; padding: 0 8px; border: 1px solid var(--avd-line); border-radius: 8px; background: var(--avd-panel); color: var(--avd-muted); }
 .avd-search-field:focus-within { border-color: var(--avd-blue); box-shadow: 0 0 0 3px color-mix(in srgb, var(--avd-blue) 14%, transparent); }
 .avd-search-field input { width: 0; min-width: 0; flex: 1; padding: 0; border: 0; outline: 0; background: transparent; color: var(--avd-text); font-size: 13px; }
@@ -150,6 +152,8 @@
 .avd-external a.javdb { background: #b03a2e; }
 .avd-play-button { display: inline-flex; align-items: center; padding: 5px 14px; border: 0; border-radius: 8px; color: #fff; background: #079f38; font-weight: 700 !important; }
 .avd-play-button:disabled { cursor: not-allowed; opacity: .55; }
+.avd-trailer-button { padding: 5px 14px; border: 0; border-radius: 8px; color: #fff; background: #08a9d4; font-weight: 700 !important; }
+.avd-trailer-button:disabled { cursor: not-allowed; opacity: .5; }
 .avd-play-hint { margin: -4px 0 10px; color: var(--avd-muted); font-size: 12px; overflow-wrap: anywhere; }
 .avd-play-select, .avd-play-options, .avd-play-options label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .avd-play-select, .avd-play-options { margin: 0 0 12px; color: var(--avd-muted); font-size: 12px; }
@@ -157,6 +161,10 @@
 .avd-video { width: 100%; max-width: 900px; margin: 0 auto 12px; overflow: hidden; border-radius: 10px; background: #000; box-shadow: var(--avd-shadow); }
 .avd-video-loading { display: grid; aspect-ratio: 16 / 9; place-items: center; color: #fff; }
 .avd-detail-poster { position: relative; width: 100%; max-width: 800px; max-height: min(70vh, 660px); margin: 0 auto 16px; overflow: hidden; border-radius: 10px; box-shadow: var(--avd-shadow); }
+.avd-poster-play { position: absolute; top: 50%; left: 50%; display: flex; width: clamp(72px, 18vw, 100px); aspect-ratio: 1; flex-direction: column; align-items: center; justify-content: center; gap: 2px; transform: translate(-50%, -50%); border: 2px solid rgba(255, 255, 255, .9); border-radius: 50%; color: #fff; background: rgba(10, 14, 18, .82); box-shadow: 0 3px 16px rgba(0, 0, 0, .3); font-size: 12px !important; font-weight: 700 !important; line-height: 1.2; }
+.avd-poster-play span:first-child { font-size: 26px; line-height: 1; }
+.avd-poster-play:hover { background: rgba(10, 14, 18, .95); }
+.avd-poster-play:disabled { cursor: wait; opacity: .7; }
 .avd-detail-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 2px 22px; }
 .avd-detail-field { min-width: 0; }
 .avd-detail-field h4 { margin: 12px 0 3px; color: var(--avd-blue); font-size: 12.5px; font-weight: 700; letter-spacing: .5px; }
@@ -173,10 +181,21 @@
 @media (max-width: 650px) {
   .avd-header { flex-wrap: wrap; }
   .avd-header-stat { display: none; }
-  .avd-main { padding: 10px; }
+  .avd-header-group.avd-home-group { display: none; }
+  .avd-main { gap: 7px; padding: 8px 10px; }
   .avd-toolbar { gap: 5px; }
+  .avd-toolbar > .avd-search-field.wide { min-width: 110px; width: auto; flex: 1 1 130px; }
+  .avd-mobile-control { display: inline-flex; }
+  .avd-advanced-filters, .avd-pager-tools { display: none; }
+  .avd-advanced-filters.is-open, .avd-pager-tools.is-open { display: flex; flex: 1 0 100%; flex-wrap: wrap; align-items: center; gap: 5px; }
+  .avd-advanced-filters { order: 5; }
+  .avd-advanced-filters .avd-search-field { width: auto; min-width: 115px; flex: 1 1 125px; }
+  .avd-local-status:not(.is-open) { display: none; }
+  .avd-stat { font-size: 11px; }
   .avd-pager .avd-page-number:not(.current) { display: none; }
+  .avd-pager .avd-page-edge { display: none; }
   .avd-pager-info { margin-left: 0; }
+  .avd-pager-tools.is-open { margin-top: 2px; }
   .avd-drawer { padding: 16px 16px 40px; }
   .avd-detail-fields { grid-template-columns: 1fr; }
 }

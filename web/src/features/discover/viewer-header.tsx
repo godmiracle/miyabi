@@ -28,7 +28,7 @@ export function ViewerHeader({
       </Link>
       {children}
       <div className="avd-header-spacer" />
-      <div className="avd-header-group">
+      <div className={`avd-header-group ${onHome ? 'avd-home-group' : ''}`}>
         {onHome ? (
           <button type="button" className="avd-button active" onClick={onHome}>全部</button>
         ) : (

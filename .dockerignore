@@ -32,11 +32,15 @@ coverage.*
 **/*.tsbuildinfo
 **/*_test.go
 !internal/api/avdanyu_test.go
+!internal/api/avdanyu_trailer_test.go
 **/testdata
 web/tests/*
 !web/tests/setup.ts
 !web/tests/local-discover-search.test.ts
 !web/tests/auth-routing.test.tsx
+!web/tests/local-presence.test.tsx
+!web/tests/local-playback.test.tsx
+!web/tests/viewer-shell.test.tsx
 
 Dockerfile*
 README.md

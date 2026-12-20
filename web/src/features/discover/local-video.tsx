@@ -4,8 +4,7 @@ import { Video, VideoPlayer } from '@videojs/react/video'
 
 import { VideoSkin } from '@/components/videojs/video/skin'
 
-export default function LocalVideo({ fileId, kind, title }: { fileId: string; kind: 'video' | 'hls'; title: string }) {
-  const src = `/api/avdanyu/local-play/${encodeURIComponent(fileId)}`
+export default function LocalVideo({ src, kind, title }: { src: string; kind: 'video' | 'hls'; title: string }) {
   return (
     <I18nProvider locale="zh-CN">
       <VideoPlayer title={title}>

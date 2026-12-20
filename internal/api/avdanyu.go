@@ -18,6 +18,7 @@ import (
 )
 
 var avdanyuDetailPath = regexp.MustCompile(`^/works/([0-9]+|w1_[0-9a-f]{64})$`)
+var avdanyuTrailerPath = regexp.MustCompile(`^/works/([0-9]+|w1_[0-9a-f]{64})/trailer(/media)?$`)
 
 // avdanyuCatalogueHandler exposes only the catalogue's read-only endpoints.
 // Authentication remains on Miyabi, and no browser credentials are forwarded.
@@ -29,8 +30,11 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 		Timeout: 60 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	streamClient := &http.Client{CheckRedirect: client.CheckRedirect}
 	return func(c *gin.Context) {
 		requestPath := c.Param("path")
+		trailer := avdanyuTrailerPath.FindStringSubmatch(requestPath)
+		trailerMedia := trailer != nil && trailer[2] != ""
 		if match := avdanyuPlayPath.FindStringSubmatch(requestPath); match != nil {
 			if c.Request.Method == http.MethodHead && match[2] != "" {
 				c.Status(http.StatusMethodNotAllowed)
@@ -39,7 +43,7 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 			avdanyuPlaybackHandler(local, c, match[1], match[2] != "")
 			return
 		}
-		if c.Request.Method == http.MethodHead {
+		if c.Request.Method == http.MethodHead && !trailerMedia {
 			c.Status(http.StatusMethodNotAllowed)
 			return
 		}
@@ -53,7 +57,7 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 			return
 		}
 		filesPath := avdanyuFilesPath.MatchString(requestPath)
-		if requestPath != "/works" && requestPath != "/local-report" && !filesPath && !avdanyuDetailPath.MatchString(requestPath) {
+		if requestPath != "/works" && requestPath != "/local-report" && !filesPath && !avdanyuDetailPath.MatchString(requestPath) && trailer == nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "接口不存在。"})
 			return
 		}
@@ -64,6 +68,9 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 			target.RawQuery = c.Request.URL.RawQuery
 		}
 		method := http.MethodGet
+		if trailerMedia && c.Request.Method == http.MethodHead {
+			method = http.MethodHead
+		}
 		var requestBody io.Reader
 		var files []avdanyuLocalFile
 		var scanGeneration uint64
@@ -97,7 +104,17 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 		if method == http.MethodPost {
 			request.Header.Set("Content-Type", "application/json")
 		}
-		response, err := client.Do(request)
+		if trailerMedia {
+			if value := c.GetHeader("Range"); value != "" {
+				request.Header.Set("Range", value)
+			}
+		}
+		var response *http.Response
+		if trailerMedia {
+			response, err = streamClient.Do(request)
+		} else {
+			response, err = client.Do(request)
+		}
 		if method == http.MethodPost && requestPath == "/works" && !onlyLocal && c.Request.Context().Err() == nil && (err != nil || response.StatusCode >= 400) {
 			if response != nil {
 				response.Body.Close()
@@ -115,6 +132,18 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 			return
 		}
 		defer response.Body.Close()
+		if trailerMedia {
+			for _, header := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Cache-Control", "X-Content-Type-Options"} {
+				if value := response.Header.Get(header); value != "" {
+					c.Header(header, value)
+				}
+			}
+			c.Status(response.StatusCode)
+			if c.Request.Method != http.MethodHead {
+				_, _ = io.Copy(c.Writer, response.Body)
+			}
+			return
+		}
 		var payload any
 		limit := int64(4 << 20)
 		if requestPath == "/local-report" {

@@ -39,6 +39,9 @@ test('ready viewer shows the local-only control and matched badge', () => {
   assert.match(html, /class="avd-local-badge"/)
   assert.match(html, /待匹配文件/)
   assert.match(html, /已匹配 1 部作品/)
+  assert.match(html, /aria-controls="avd-advanced-filters"/)
+  assert.match(html, /aria-controls="avd-pager-tools"/)
+  assert.match(html, /出演者/)
 })
 
 test('unscanned viewer does not display an old local badge', () => {

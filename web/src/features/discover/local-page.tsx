@@ -113,6 +113,8 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
   const [draft, setDraft] = useState<FilterDraft>(() => filterValues(search))
   const [composing, setComposing] = useState(false)
   const [issuesOpen, setIssuesOpen] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const [localStatusOpen, setLocalStatusOpen] = useState(false)
   const gridRef = useRef<HTMLDivElement>(null)
   const localStatus = useQuery({
     queryKey: ['avdanyu', 'local-status'],
@@ -136,6 +138,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
   const pageSize = search.size ?? 25
   const committedFilters = JSON.stringify(LOCAL_FILTER_KEYS.map(key => search[key] ?? ''))
   const draftFilters = JSON.stringify(LOCAL_FILTER_KEYS.map(key => draft[key].trim()))
+  const advancedFilterCount = LOCAL_FILTER_KEYS.filter(key => key !== 'q' && draft[key].trim()).length + (search.cast ? 1 : 0)
   const filterKey = JSON.stringify({
     filters: committedFilters, year: search.year, person: search.person, cast: search.cast,
     order: search.order, seed: search.seed, size: pageSize, onlyLocal: search.onlyLocal,
@@ -213,7 +216,28 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
       <main className="avd-main">
         <h1 className="avd-sr-only">本地作品查看器</h1>
         <form className="avd-toolbar" onSubmit={applyFilters}>
-          {FILTER_FIELDS.map(field => (
+          {FILTER_FIELDS.filter(field => field.key === 'q').map(field => (
+            <label className={`avd-search-field ${field.style ?? ''}`} key={field.key} title={field.title}>
+              <SearchIcon size={14} aria-hidden="true" />
+              <span className="avd-sr-only">{field.label}</span>
+              <input
+                type="search"
+                value={draft[field.key]}
+                onChange={event => setDraft(current => ({ ...current, [field.key]: event.target.value }))}
+                onCompositionStart={() => setComposing(true)}
+                onCompositionEnd={() => setComposing(false)}
+                placeholder={field.label}
+                maxLength={200}
+                autoComplete="off"
+              />
+            </label>
+          ))}
+          <button type="button" className="avd-button avd-mobile-control" aria-expanded={filtersOpen}
+            aria-controls="avd-advanced-filters" onClick={() => setFiltersOpen(value => !value)}>
+            筛选{advancedFilterCount ? ` (${advancedFilterCount})` : ''} {filtersOpen ? '▴' : '▾'}
+          </button>
+          <div id="avd-advanced-filters" className={`avd-advanced-filters ${filtersOpen ? 'is-open' : ''}`}>
+          {FILTER_FIELDS.filter(field => field.key !== 'q').map(field => (
             <label className={`avd-search-field ${field.style ?? ''}`} key={field.key} title={field.title}>
               <SearchIcon size={14} aria-hidden="true" />
               <span className="avd-sr-only">{field.label}</span>
@@ -246,6 +270,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
             <option value="pov">POV</option>
           </select>
           <button type="button" className="avd-button" onClick={clearFilters}>× 清空</button>
+          </div>
           <label className="avd-local-toggle" title="仅包括已扫描并匹配的 NAS 目录中的 STRM 和视频文件">
             <input
               type="checkbox"
@@ -255,10 +280,17 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
             />
             只看本地
           </label>
+          <button type="button" className="avd-button avd-mobile-control" aria-expanded={localStatusOpen}
+            aria-controls="avd-local-status" onClick={() => setLocalStatusOpen(value => !value)}>
+            {localStatus.isError || works.data?.local_error ? '本地状态异常' :
+              localStatus.data?.state === 'error' || scanLocal.isError ? '本地扫描失败' :
+                localStatus.data?.state === 'unconfigured' ? '未配置本地目录' :
+                  localStatus.data?.state === 'scanning' || scanLocal.isPending ? '扫描中…' : '本地状态'}
+          </button>
           <span className="avd-stat" aria-live="polite">{stat}</span>
         </form>
 
-        <div className="avd-local-status" aria-live="polite">
+        <div id="avd-local-status" className={`avd-local-status ${localStatusOpen ? 'is-open' : ''}`} aria-live="polite">
           <span>
             {localStatus.isError ? '无法读取本地扫描状态。' : !localStatus.data ? '正在检查本地目录…' :
               localReady ? `上次扫描 ${(localStatus.data?.files ?? 0).toLocaleString()} 个文件 · 已匹配 ${works.data?.local_summary?.matched?.toLocaleString() ?? '…'} 部作品${localStatus.data?.scanned_at ? ` · ${new Date(localStatus.data.scanned_at).toLocaleString()}` : ''}` :
@@ -332,6 +364,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
         workId={search.work}
         theme={theme}
         localRevision={localRevision}
+        localUnconfigured={!localStatus.isError && localStatus.data?.state === 'unconfigured'}
         localMessage={localStatus.isError ? '无法读取本地扫描状态。' : localStatus.data?.message}
         onClose={() => onSearchChange({ work: undefined }, { replace: true })}
         onPerson={showPerson}
@@ -399,6 +432,7 @@ function ViewerPager({ search, total, onSearchChange }: {
   onSearchChange: SearchChange
 }) {
   const [jump, setJump] = useState('')
+  const [toolsOpen, setToolsOpen] = useState(false)
   const page = search.page ?? 1
   const pageSize = search.size ?? 25
   const pages = Math.max(1, Math.ceil(total / pageSize))
@@ -425,15 +459,18 @@ function ViewerPager({ search, total, onSearchChange }: {
   return (
     <div className="avd-pager" aria-label="作品分页">
       <button type="button" className="avd-button" disabled={page <= 1} onClick={() => go(page - 1)}>‹ 上一页</button>
-      {start > 1 ? <button type="button" className="avd-button" onClick={() => go(1)}>1</button> : null}
-      {start > 2 ? <span>…</span> : null}
+      {start > 1 ? <button type="button" className="avd-button avd-page-edge" onClick={() => go(1)}>1</button> : null}
+      {start > 2 ? <span className="avd-page-edge">…</span> : null}
       {numbers.map(number => (
         <button type="button" className={`avd-button avd-page-number ${number === page ? 'current' : ''}`} key={number}
           disabled={number === page} aria-current={number === page ? 'page' : undefined} onClick={() => go(number)}>{number}</button>
       ))}
-      {end < pages - 1 ? <span>…</span> : null}
-      {end < pages ? <button type="button" className="avd-button" onClick={() => go(pages)}>{pages}</button> : null}
+      {end < pages - 1 ? <span className="avd-page-edge">…</span> : null}
+      {end < pages ? <button type="button" className="avd-button avd-page-edge" onClick={() => go(pages)}>{pages}</button> : null}
       <button type="button" className="avd-button" disabled={page >= pages} onClick={() => go(page + 1)}>下一页 ›</button>
+      <button type="button" className="avd-button avd-mobile-control" aria-expanded={toolsOpen} aria-controls="avd-pager-tools"
+        onClick={() => setToolsOpen(value => !value)}>页码与排序 {toolsOpen ? '▴' : '▾'}</button>
+      <div id="avd-pager-tools" className={`avd-pager-tools ${toolsOpen ? 'is-open' : ''}`}>
       <button type="button" className="avd-button" onClick={() => onSearchChange({ order: search.order === 'asc' && !search.seed ? undefined : 'asc', seed: undefined, page: undefined })}>
         时间{search.order === 'asc' && !search.seed ? ' ▲' : ''}
       </button>
@@ -452,6 +489,7 @@ function ViewerPager({ search, total, onSearchChange }: {
         <span>页</span>
         <button type="submit" className="avd-button">跳转</button>
       </form>
+      </div>
     </div>
   )
 }
@@ -477,10 +515,11 @@ async function copyText(value: string) {
   }
 }
 
-function ViewerDrawer({ workId, theme, localRevision, localMessage, onClose, onPerson, onEntity }: {
+function ViewerDrawer({ workId, theme, localRevision, localUnconfigured, localMessage, onClose, onPerson, onEntity }: {
   workId?: string
   theme: ViewerTheme
   localRevision?: string
+  localUnconfigured: boolean
   localMessage?: string
   onClose: () => void
   onPerson: (person: LocalPerson) => void
@@ -534,15 +573,16 @@ function ViewerDrawer({ workId, theme, localRevision, localMessage, onClose, onP
                   </button> : null}
                   <span aria-live="polite">{copyStatus ? ` ${copyStatus}` : ''}</span>
                 </div>
-                <LocalPlayback key={`${work.id}:${localRevision ?? 'unavailable'}`} workId={work.id} revision={localRevision}
-                  statusMessage={localMessage} title={work.original_title || work.title} links={<>
+                <LocalPlayback key={work.id} workId={work.id} revision={localRevision}
+                  localUnconfigured={localUnconfigured} statusMessage={localMessage} title={work.original_title || work.title} links={<>
                     {work.code ? <a className="javdb" href={`https://javdb.com/search?q=${encodeURIComponent(work.code)}&f=all`} target="_blank" rel="noopener noreferrer">JavDB ↗</a> : null}
                     {work.source_url ? <a href={work.source_url} target="_blank" rel="noopener noreferrer">原帖 ↗</a> : null}
                   </>}>
-                  <div className="avd-detail-poster" style={posterStyle}>
+                  {overlay => <div className="avd-detail-poster" style={posterStyle}>
                     <MediaImage source={work.cover} alt={work.original_title || work.title} width={1200} loading="eager" className="object-contain"
                       onImageLoad={image => { if (image.naturalWidth && image.naturalHeight) setDimensions({ width: image.naturalWidth, height: image.naturalHeight }) }} />
-                  </div>
+                    {overlay}
+                  </div>}
                 </LocalPlayback>
                 <div className="avd-detail-fields">
                   <PersonField label="出演者" people={work.people.filter(person => person.role === 'actress')} fallback={work.actresses} onPerson={onPerson} />
