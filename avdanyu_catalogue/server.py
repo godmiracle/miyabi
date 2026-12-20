@@ -67,7 +67,7 @@ def ltx_index_ready(conn):
     meta = dict(conn.execute("SELECT k, v FROM meta WHERE k IN ('built_at', 'ltx_map_stamp')"))
     built = meta.get("built_at", "")
     stamp = meta.get("ltx_map_stamp", "")
-    return bool(built and stamp.endswith(f":{built}:v3"))
+    return bool(isinstance(built, str) and built and isinstance(stamp, str) and stamp.endswith(f":{built}:v3"))
 
 
 def code_key(value):

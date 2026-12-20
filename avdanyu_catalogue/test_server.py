@@ -11,7 +11,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from server import AmbiguousWork, Catalogue, CatalogueError, LtxIndexUnavailable, PersonNotFound, cover_url, display_code, make_handler, month_works, strict_code_key, work_identity
+from server import AmbiguousWork, Catalogue, CatalogueError, LtxIndexUnavailable, PersonNotFound, cover_url, display_code, ltx_index_ready, make_handler, month_works, strict_code_key, work_identity
 from export_snapshot import export_snapshot
 
 
@@ -125,6 +125,15 @@ class CatalogueTest(unittest.TestCase):
         self.assertFalse(any(item["ltx"] for item in page["items"]))
         with self.assertRaises(LtxIndexUnavailable):
             catalogue.list_works(only_ltx=True)
+
+    def test_null_ltx_stamp_is_treated_as_unavailable(self):
+        with sqlite3.connect(":memory:") as conn:
+            conn.execute("CREATE TABLE ltx_map (work_id INTEGER)")
+            conn.execute("CREATE TABLE meta (k TEXT, v)")
+            conn.executemany("INSERT INTO meta VALUES (?, ?)", [("built_at", "2026-01-01"), ("ltx_map_stamp", None)])
+            self.assertFalse(ltx_index_ready(conn))
+            conn.execute("UPDATE meta SET v = 42 WHERE k = 'ltx_map_stamp'")
+            self.assertFalse(ltx_index_ready(conn))
 
     def test_local_work_files_use_same_unambiguous_match_as_filter(self):
         codes = ("ABC-001", "ABC-001-LTX-C", "ABC-002-C", "MISSING-999")
