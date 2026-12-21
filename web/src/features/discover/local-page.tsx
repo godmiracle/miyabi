@@ -1,5 +1,5 @@
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckIcon, CopyIcon, SearchIcon } from 'lucide-react'
 import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react'
 
@@ -83,6 +83,29 @@ type LocalIssuePage = {
   page_size: number
 }
 
+type CommunityStatus = {
+  running: boolean
+  available: boolean
+  works: number
+  updated_at: string
+  message: string
+}
+
+type MonthStatus = {
+  running: boolean
+  job_id: string
+  month: string
+  message: string
+  page: number
+  pages: number
+  works: number
+  added: number
+}
+
+export function isNewCompletedMonth(result: Pick<MonthStatus, 'running' | 'added' | 'job_id'>, previousJobId: string) {
+  return !result.running && result.added > 0 && Boolean(result.job_id) && previousJobId !== result.job_id
+}
+
 type SearchChange = (next: Partial<LocalDiscoverSearch>, options?: { replace?: boolean }) => void
 
 type LocalPageProps = {
@@ -119,6 +142,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
   const [draft, setDraft] = useState<FilterDraft>(() => filterValues(search))
   const [composing, setComposing] = useState(false)
   const [issuesOpen, setIssuesOpen] = useState(false)
+  const [communityOpen, setCommunityOpen] = useState(false)
   const [filtersOpen, setFiltersOpen] = useState(false)
   const [localStatusOpen, setLocalStatusOpen] = useState(false)
   const gridRef = useRef<HTMLDivElement>(null)
@@ -220,7 +244,7 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
 
   return (
     <div className="avd-viewer" data-avd-theme={theme}>
-      <ViewerHeader stat={stat} onHome={clearFilters} onSwitchSource={onSwitchSource}>
+      <ViewerHeader stat={stat} onHome={clearFilters} onSwitchSource={onSwitchSource} onOpenUpdates={() => setCommunityOpen(true)}>
         <select
           aria-label="收录年份"
           value={search.year ?? ''}
@@ -404,7 +428,114 @@ export function LocalDiscoverPage({ search, onSwitchSource, onSearchChange }: Lo
         onEntity={showEntity}
       />
       <LocalIssuesDrawer open={issuesOpen} onOpenChange={setIssuesOpen} theme={theme} generation={localRevision} />
+      <CommunityDrawer open={communityOpen} onOpenChange={setCommunityOpen} theme={theme} />
     </div>
+  )
+}
+
+function CommunityDrawer({ open, onOpenChange, theme }: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  theme: ViewerTheme
+}) {
+  const client = useQueryClient()
+  const [watchCommunity, setWatchCommunity] = useState(false)
+  const [watchMonth, setWatchMonth] = useState(false)
+  const [month, setMonth] = useState(() => {
+    const now = new Date()
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`
+  })
+  const status = useQuery({
+    queryKey: ['avdanyu', 'community-status'],
+    queryFn: ({ signal }) => apiGet<CommunityStatus>('/api/avdanyu/update/community', undefined, signal),
+    enabled: open || watchCommunity,
+    refetchInterval: query => query.state.data?.running ? 1500 : false
+  })
+  const sync = useMutation({
+    mutationFn: () => apiPost<CommunityStatus>('/api/avdanyu/update/community', {}),
+    onSuccess: result => {
+      setWatchCommunity(result.running)
+      client.setQueryData(['avdanyu', 'community-status'], result)
+      void status.refetch()
+    }
+  })
+  const monthStatus = useQuery({
+    queryKey: ['avdanyu', 'month-status'],
+    queryFn: ({ signal }) => apiGet<MonthStatus>('/api/avdanyu/update/month', undefined, signal),
+    enabled: open || watchMonth,
+    refetchInterval: query => query.state.data?.running ? 1500 : false
+  })
+  const updateMonth = useMutation({
+    mutationFn: (requestedMonth: string) => apiPost<MonthStatus>('/api/avdanyu/update/month', { month: requestedMonth }),
+    onSuccess: result => {
+      setWatchMonth(result.running)
+      client.setQueryData(['avdanyu', 'month-status'], result)
+      void monthStatus.refetch()
+    }
+  })
+  useEffect(() => {
+    if (status.data?.running && !watchCommunity) setWatchCommunity(true)
+    if (watchCommunity && status.data && !status.data.running && !sync.isPending) setWatchCommunity(false)
+  }, [status.data, sync.isPending, watchCommunity])
+  useEffect(() => {
+    if (monthStatus.data?.running && !watchMonth) setWatchMonth(true)
+    if (watchMonth && monthStatus.data && !monthStatus.data.running && !updateMonth.isPending) setWatchMonth(false)
+  }, [monthStatus.data, updateMonth.isPending, watchMonth])
+  const previousUpdatedAt = useRef('')
+  useEffect(() => {
+    const updatedAt = status.data?.updated_at
+    if (updatedAt && previousUpdatedAt.current !== updatedAt) {
+      void client.invalidateQueries({ queryKey: ['avdanyu', 'works'] })
+      void client.invalidateQueries({ queryKey: ['avdanyu', 'local-works'] })
+      void client.invalidateQueries({ queryKey: ['avdanyu', 'community-links'] })
+    }
+    if (updatedAt !== undefined) previousUpdatedAt.current = updatedAt
+  }, [client, status.data?.updated_at])
+  const lastCompletedMonth = useRef('')
+  useEffect(() => {
+    const result = monthStatus.data
+    if (result && isNewCompletedMonth(result, lastCompletedMonth.current)) {
+      lastCompletedMonth.current = result.job_id
+      void client.invalidateQueries({ queryKey: ['avdanyu', 'works'] })
+      void client.invalidateQueries({ queryKey: ['avdanyu', 'local-works'] })
+      void client.invalidateQueries({ queryKey: ['avdanyu', 'work'] })
+      void client.invalidateQueries({ queryKey: ['avdanyu', 'community-links'] })
+    }
+  }, [client, monthStatus.data])
+
+  return (
+    <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
+      {open ? <DialogPrimitive.Portal>
+        <DialogPrimitive.Backdrop className="avd-backdrop" />
+        <DialogPrimitive.Popup className="avd-drawer" data-avd-theme={theme}>
+          <DialogPrimitive.Close className="avd-button avd-drawer-close">× 关闭</DialogPrimitive.Close>
+          <DialogPrimitive.Title className="avd-detail-title">数据更新</DialogPrimitive.Title>
+          <DialogPrimitive.Description className="avd-detail-meta">手动更新月份作品及公共 LTX 池。更新过程中原数据库继续可用。</DialogPrimitive.Description>
+          <h3 className="avd-detail-title">📦 月份数据抓取与入库</h3>
+          <p className="avd-detail-meta">选择月份后抓取全部分页，将新作品加入数据库副本；已收录作品保持不变。通过校验后切换版本，并保留旧版本。</p>
+          <button type="button" className="avd-button" disabled={updateMonth.isPending || monthStatus.data?.running} onClick={() => updateMonth.mutate('latest')}>
+            更新最新月份
+          </button>{' '}
+          <input className="avd-button" type="month" aria-label="更新月份" value={month} onChange={event => setMonth(event.target.value)} />{' '}
+          <button type="button" className="avd-button" disabled={!month || updateMonth.isPending || monthStatus.data?.running} onClick={() => updateMonth.mutate(month)}>
+            {updateMonth.isPending || monthStatus.data?.running ? '正在更新…' : '抓取并入库'}
+          </button>
+          <p className="avd-detail-meta" role="status">{monthStatus.isError ? describeApiError(monthStatus.error) : monthStatus.data?.message || '正在读取状态…'}</p>
+          {monthStatus.data?.running && monthStatus.data.pages > 0 ? <p className="avd-detail-meta">分页 {monthStatus.data.page} / {monthStatus.data.pages} · 已读取 {monthStatus.data.works} 条</p> : null}
+          {updateMonth.isError ? <p className="avd-detail-meta" role="alert">{describeApiError(updateMonth.error)}</p> : null}
+          <p className="avd-detail-meta">源站若返回人机验证或 403，任务会停止且不修改当前版本；浏览器验证不一定能共享给 NAS，请先检查 NAS 网络。</p>
+          <h3 className="avd-detail-title">🌐 公共 LTX 匿名社区链接池</h3>
+          <p className="avd-detail-meta">手动获取公共社区池，更新“只看 LTX”筛选。只下载公开数据，不上传本地文件或账户信息。</p>
+          <p className="avd-detail-meta" role="status">{status.isError ? describeApiError(status.error) : status.data?.message || '正在读取状态…'}</p>
+          {status.data?.available ? <p className="avd-detail-meta">公共池番号：{status.data.works.toLocaleString()} · 更新时间：{status.data.updated_at}</p> : null}
+          {sync.isError ? <p className="avd-detail-meta" role="alert">{describeApiError(sync.error)}</p> : null}
+          <button type="button" className="avd-button" disabled={sync.isPending || status.data?.running} onClick={() => sync.mutate()}>
+            {sync.isPending || status.data?.running ? '正在更新…' : '获取最新公共池数据'}
+          </button>
+          <p className="avd-detail-meta">更新失败时保留上次结果；需将作品数据目录设为可写，并允许 NAS 连接公共池。</p>
+        </DialogPrimitive.Popup>
+      </DialogPrimitive.Portal> : null}
+    </DialogPrimitive.Root>
   )
 }
 
@@ -617,6 +748,7 @@ function ViewerDrawer({ workId, theme, localRevision, localUnconfigured, localMe
                     {overlay}
                   </div>}
                 </LocalPlayback>
+                <CommunityLinks workId={work.id} />
                 <div className="avd-detail-fields">
                   <PersonField label="出演者" people={work.people.filter(person => person.role === 'actress')} fallback={work.actresses} onPerson={onPerson} />
                   <PersonField label="出演AV男優" people={work.people.filter(person => person.role === 'actor')} fallback={work.actors} onPerson={onPerson} />
@@ -638,6 +770,37 @@ function ViewerDrawer({ workId, theme, localRevision, localUnconfigured, localMe
         </DialogPrimitive.Portal>
       ) : null}
     </DialogPrimitive.Root>
+  )
+}
+
+function CommunityLinks({ workId }: { workId: string }) {
+  const [open, setOpen] = useState(false)
+  const result = useQuery({
+    queryKey: ['avdanyu', 'community-links', workId],
+    queryFn: ({ signal }) => apiGet<{ available: boolean; items: { code: string; links: string[]; reported: Record<string, number> }[] }>(`/api/avdanyu/works/${workId}/community`, undefined, signal),
+    enabled: open
+  })
+  return (
+    <details className="avd-detail-field" onToggle={event => setOpen(event.currentTarget.open)}>
+      <summary className="avd-button">🌐 公共 LTX 社区链接</summary>
+      {open ? result.isPending ? <p className="avd-detail-meta">正在读取…</p> : result.isError ? (
+        <p className="avd-detail-meta">{describeApiError(result.error)}</p>
+      ) : !result.data.available ? (
+        <p className="avd-detail-meta">尚未同步公共池，请在工具箱的数据更新中获取。</p>
+      ) : result.data.items.length === 0 ? (
+        <p className="avd-detail-meta">公共池暂无唯一匹配的链接；LTX 筛选沿用原版宽松番号匹配，可能包含近似结果。</p>
+      ) : (
+        <div className="avd-detail-meta">
+          <p>以下链接来自公共社区，点击后由设备上的外部程序处理。</p>
+          {result.data.items.map(item => <div key={item.code}>
+            <strong>{item.code}</strong>{' '}
+            {item.links.map((link, index) => <span key={`${item.code}-${index}`}>
+              {index ? ' · ' : ''}<a href={link} rel="noreferrer">链接 {index + 1}</a>{item.reported?.[link] ? ` ⚠ 已被举报 ${item.reported[link]} 次` : ''}
+            </span>)}
+          </div>)}
+        </div>
+      ) : null}
+    </details>
   )
 }
 

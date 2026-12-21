@@ -36,6 +36,7 @@ coverage.*
 !internal/api/avdanyu_local_test.go
 !internal/api/avdanyu_playback_test.go
 !internal/api/avdanyu_snapshot_test.go
+!internal/api/avdanyu_update_test.go
 **/testdata
 web/tests/*
 !web/tests/setup.ts

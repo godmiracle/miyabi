@@ -4,7 +4,7 @@ A one-stop Jav management platform supporting 115, Guangya, PikPak, and Emby.
 
 Miyabi also supports local media scraping and subscriptions, and can serve as an underlying service for Emby and Jellyfin.
 
-AV Atlas uses an avdanyu-based local catalogue to browse a poster wall from SQLite data on a NAS. It supports matched local videos, STRM playback and local trailers; automatic catalogue updates are not implemented yet.
+AV Atlas uses an avdanyu-based local catalogue to browse a poster wall from SQLite data on a NAS. It supports matched local videos, STRM playback, local trailers, and manual month and public LTX community updates; updates are not automatic.
 
 [Telegram Channel](https://t.me/miyabi_cn) | [中文](README_CN.md)
 
@@ -42,17 +42,17 @@ services:
       - type: bind
         source: "/volume1/docker/miyabi/avdanyu-data"
         target: /data
-        read_only: true
+        read_only: false
 
 volumes:
   miyabi-data:
 ```
 
-Replace `REPLACE_WITH_A_STRONG_PASSWORD` with a strong, unique password and change `source` to the actual existing NAS data directory. Do not share the configured password; escape `$` as `$$` in Compose. Change the left side of `18080:8080` if the NAS port is in use. If access is denied, ensure UID:GID `65534:65534` can read the directory, or set `AVDANYU_UID` and `AVDANYU_GID` to authorized numeric values. Do not apply the old catalogue service's `user:` to the whole container.
+Replace `REPLACE_WITH_A_STRONG_PASSWORD` with a strong, unique password and change `source` to the actual existing NAS data directory. Do not share the configured password; escape `$` as `$$` in Compose. Change the left side of `18080:8080` if the NAS port is in use. If access is denied, ensure UID:GID `65534:65534` can read and write the directory, or set `AVDANYU_UID` and `AVDANYU_GID` to authorized numeric values. Do not apply the old catalogue service's `user:` to the whole container.
 
-Deploy the project and confirm the single container is running and healthy. Open `http://<NAS-IP>:18080` and sign in to open the local catalogue. Other features remain available in the viewer's **Toolbox**. The catalogue directory is read-only; Miyabi settings and image cache persist in the `miyabi-data` volume. The internal data service is not exposed separately. UGOS interfaces vary by version; see the [UGREEN Compose guide](https://support.ugnas.com/knowledgecenter/detail/article/en-US/411).
+Deploy the project and confirm the single container is running and healthy. Open `http://<NAS-IP>:18080` and sign in to open the local catalogue. Other features remain available in the viewer's **Toolbox**. Manual data updates require write access to the catalogue directory and free space for retained database snapshots; Miyabi settings and image cache persist in the `miyabi-data` volume. The internal data service is not exposed separately. UGOS interfaces vary by version; see the [UGREEN Compose guide](https://support.ugnas.com/knowledgecenter/detail/article/en-US/411).
 
-When migrating from the previous two-container setup, retain the existing project name, port, password, `miyabi-data` volume, database path and media mounts; keep a copy of the old Compose file for rollback. Do not delete the data volume or the source databases. After a successful GitHub Actions build, pull the `:single` image and redeploy the project to update. The old two-container `:latest` image is not overwritten. Existing containers do not update automatically, and automatic catalogue updates are not implemented yet. For command-line deployment with `.env`, see the [detailed guide](README_AVDANYU.md). For an external connection, use a VPN or HTTPS reverse proxy and keep the access password enabled.
+When migrating from the previous two-container setup, retain the existing project name, port, password, `miyabi-data` volume, database path and media mounts; keep a copy of the old Compose file for rollback. Do not delete the data volume or the source databases. After a successful GitHub Actions build, pull the `:single` image and redeploy the project to update. The old two-container `:latest` image is not overwritten. Existing containers and catalogue data do not update automatically. For manual updates, backups and rollback, see the [detailed guide](README_AVDANYU.md#手动更新与回滚). For an external connection, use a VPN or HTTPS reverse proxy and keep the access password enabled.
 
 ## Configuration
 

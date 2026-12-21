@@ -19,6 +19,7 @@ import (
 
 var avdanyuDetailPath = regexp.MustCompile(`^/works/([0-9]+|w1_[0-9a-f]{64})$`)
 var avdanyuTrailerPath = regexp.MustCompile(`^/works/([0-9]+|w1_[0-9a-f]{64})/trailer(/media|/asset/[0-9a-f]{32})?$`)
+var avdanyuCommunityPath = regexp.MustCompile(`^/works/([0-9]+|w1_[0-9a-f]{64})/community$`)
 
 // avdanyuCatalogueHandler exposes only the catalogue's read-only endpoints.
 // Authentication remains on Miyabi, and no browser credentials are forwarded.
@@ -57,7 +58,7 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 			return
 		}
 		filesPath := avdanyuFilesPath.MatchString(requestPath)
-		if requestPath != "/works" && requestPath != "/local-report" && !filesPath && !avdanyuDetailPath.MatchString(requestPath) && trailer == nil {
+		if requestPath != "/works" && requestPath != "/local-report" && requestPath != "/update/community" && requestPath != "/update/month" && !filesPath && !avdanyuDetailPath.MatchString(requestPath) && !avdanyuCommunityPath.MatchString(requestPath) && trailer == nil {
 			c.JSON(http.StatusNotFound, gin.H{"error": "接口不存在。"})
 			return
 		}
@@ -241,6 +242,45 @@ func avdanyuCatalogueHandler(signer *ImageSigner, local *avdanyuLocalIndex) gin.
 
 func avdanyuLocalScanHandler(local *avdanyuLocalIndex) gin.HandlerFunc {
 	return func(c *gin.Context) {
+		updatePath := c.Param("path")
+		if updatePath == "/update/community" || updatePath == "/update/month" {
+			if !strings.HasPrefix(c.GetHeader("Content-Type"), "application/json") {
+				c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": "请求格式无效。"})
+				return
+			}
+			base, err := url.Parse(strings.TrimSpace(os.Getenv("MIYABI_AVDANYU_URL")))
+			if err != nil || base == nil || (base.Scheme != "http" && base.Scheme != "https") || base.Host == "" || base.User != nil || base.RawQuery != "" || base.Fragment != "" {
+				c.JSON(http.StatusServiceUnavailable, gin.H{"error": "本地作品数据服务未配置。"})
+				return
+			}
+			base.Path = strings.TrimRight(base.Path, "/") + "/api/avdanyu" + updatePath
+			base.RawPath = ""
+			body, err := io.ReadAll(io.LimitReader(c.Request.Body, 1025))
+			if err != nil || len(body) > 1024 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "请求参数无效。"})
+				return
+			}
+			request, err := http.NewRequestWithContext(c.Request.Context(), http.MethodPost, base.String(), bytes.NewReader(body))
+			if err != nil {
+				c.JSON(http.StatusBadGateway, gin.H{"error": "本地作品数据服务地址无效。"})
+				return
+			}
+			request.Header.Set("Content-Type", "application/json")
+			client := &http.Client{Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+			response, err := client.Do(request)
+			if err != nil {
+				c.JSON(http.StatusBadGateway, gin.H{"error": "本地作品数据服务连接失败。"})
+				return
+			}
+			defer response.Body.Close()
+			var payload any
+			if json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&payload) != nil {
+				c.JSON(http.StatusBadGateway, gin.H{"error": "本地作品数据服务返回了无效数据。"})
+				return
+			}
+			c.JSON(response.StatusCode, payload)
+			return
+		}
 		if c.Param("path") != "/local-scan" {
 			c.JSON(http.StatusNotFound, gin.H{"error": "接口不存在。"})
 			return

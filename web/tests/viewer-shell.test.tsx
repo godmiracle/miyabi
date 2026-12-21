@@ -28,9 +28,10 @@ vi.mock('@/features/tasks/task-events', () => ({ TaskEventsProvider: ({ children
 vi.mock('@/features/tasks/task-notifications', () => ({ TaskNotifications: () => null }))
 
 test('viewer header keeps the local catalogue and all original feature entrances', () => {
-  const html = renderToStaticMarkup(<ViewerHeader onHome={() => {}} onSwitchSource={() => {}} />)
+  const html = renderToStaticMarkup(<ViewerHeader onHome={() => {}} onSwitchSource={() => {}} onOpenUpdates={() => {}} />)
   assert.match(html, /AV.*Atlas/)
   assert.match(html, /工具箱/)
+  assert.match(html, /数据更新/)
   assert.match(html, /JavDB 探索/)
   for (const route of ['/', '/movies', '/actors', '/subscriptions', '/search', '/history', '/settings']) {
     assert.ok(html.includes(`href="${route}"`), `missing feature route ${route}`)

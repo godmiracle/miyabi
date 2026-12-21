@@ -19,6 +19,10 @@ from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
 from trailers import TrailerService, dmm_mapped_codes, trailer_codes, trailer_key
+from community import CommunityPool, PoolError
+from month_crawler import CrawlError
+from month_updates import MonthUpdates, UpdateError
+from dedupe_index import work_identity as source_work_identity
 
 
 LOG = logging.getLogger("avdanyu_catalogue")
@@ -242,6 +246,10 @@ def work_identity(work, work_key):
     return source + "\0key:" + work_key
 
 
+def primary_work_id(work):
+    return stable_id("w1_", work_identity(work, source_work_identity(work)))
+
+
 def read_only_connection(path):
     return sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5)
 
@@ -271,10 +279,11 @@ def month_works(path, month, _fingerprint):
 
 
 class Catalogue:
-    def __init__(self, data_dir):
-        self.data_dir = Path(data_dir)
-        self.source = self.data_dir / "avdanyu.db"
-        self.index = self.data_dir / "avdanyu-index.db"
+    def __init__(self, data_dir, assets_dir=None, community=None, trailers=None):
+        version_dir = Path(data_dir)
+        self.data_dir = Path(assets_dir) if assets_dir is not None else version_dir
+        self.source = version_dir / "avdanyu.db"
+        self.index = version_dir / "avdanyu-index.db"
         self.translations_path = self.data_dir / "translations.json"
         for path in (self.source, self.index):
             if not path.is_file():
@@ -290,7 +299,8 @@ class Catalogue:
         self._indexes = None
         self._indexes_lock = Lock()
         self._local_lock = Lock()
-        self.trailers = TrailerService(self.data_dir)
+        self.trailers = trailers if trailers is not None else TrailerService(self.data_dir)
+        self.community = community if community is not None else CommunityPool(self.data_dir, code_key, strict_code_key)
 
     def identity_indexes(self):
         """Build read-only lookup maps; SQLite row IDs are only temporary references."""
@@ -482,13 +492,19 @@ class Catalogue:
         if cast_mode:
             conditions.append("(w.cast_mask & ?) != 0")
             values.append(CAST_MODES[cast_mode])
-        if only_ltx:
-            conditions.append("w.id IN (SELECT work_id FROM ltx_map WHERE source IN ('official', 'community'))")
         where = " WHERE " + " AND ".join(conditions) if conditions else ""
         with closing(read_only_connection(self.index)) as conn:
             ltx_available = ltx_index_ready(conn)
             if only_ltx and not ltx_available:
                 raise LtxIndexUnavailable("当前数据快照缺少 LTX 索引。")
+            community_ids = self.community.work_ids(conn, fingerprint[1]) if ltx_available else None
+            if only_ltx:
+                if community_ids is None:
+                    conditions.append("w.id IN (SELECT work_id FROM ltx_map WHERE source IN ('official', 'community'))")
+                else:
+                    conditions.append("(w.id IN (SELECT work_id FROM ltx_map WHERE source = 'official') OR w.id IN (SELECT value FROM json_each(?)))")
+                    values.append(json.dumps(sorted(community_ids)))
+                where = " WHERE " + " AND ".join(conditions)
             total = conn.execute(f"SELECT count(*) FROM works w{where}", values).fetchone()[0]
             catalogue_total = conn.execute("SELECT count(*) FROM works").fetchone()[0] if conditions else total
             if random_seed:
@@ -511,10 +527,13 @@ class Catalogue:
             ltx_ids = set()
             if ltx_available and rows:
                 placeholders = ",".join("?" for _ in rows)
+                sources = "source IN ('official', 'community')" if community_ids is None else "source = 'official'"
                 ltx_ids = {row[0] for row in conn.execute(
-                    f"SELECT DISTINCT work_id FROM ltx_map WHERE source IN ('official', 'community') AND work_id IN ({placeholders})",
+                    f"SELECT DISTINCT work_id FROM ltx_map WHERE {sources} AND work_id IN ({placeholders})",
                     [row[0] for row in rows],
                 )}
+                if community_ids is not None:
+                    ltx_ids.update(row[0] for row in rows if row[0] in community_ids)
             years = [row[0] for row in conn.execute(
                 "SELECT DISTINCT substr(month, 1, 4) FROM works WHERE length(month) = 7 ORDER BY 1 DESC"
             )]
@@ -630,8 +649,24 @@ class Catalogue:
             raise CatalogueError("数据正在更新，请稍后重试。")
         return work
 
+    def community_links(self, work_id):
+        fingerprint, by_row, by_stable, _ = self.identity_indexes()
+        if isinstance(work_id, str):
+            if work_id not in by_stable:
+                return None
+            work_id = by_stable[work_id]
+            if work_id is None:
+                raise AmbiguousWork()
+        if work_id not in by_row:
+            return None
+        with closing(read_only_connection(self.index)) as conn:
+            entries = self.community.entries_for_work(conn, fingerprint[1], work_id)
+        if fingerprint != (db_fingerprint(self.source), db_fingerprint(self.index)):
+            raise CatalogueError("数据正在更新，请稍后重试。")
+        return {"available": entries is not None, "items": entries or []}
 
-def make_handler(catalogue):
+
+def make_handler(catalogue, updates=None):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, _format, *_args):
             # Search terms may be private; do not put request URLs in logs.
@@ -663,6 +698,7 @@ def make_handler(catalogue):
                 self.send_error(405)
 
         def trailer_media(self, result, work_id, asset=False):
+            catalogue = updates.current() if updates is not None else catalogue_initial
             if result["state"] != "available":
                 self.respond(503 if result["state"] == "unavailable" else 404, {"error": "预告片暂不可用。"})
                 return
@@ -787,7 +823,33 @@ def make_handler(catalogue):
                     self.respond(503, {"error": "预告片暂不可用，请稍后重试。"})
 
         def do_POST(self):
+            catalogue = updates.current() if updates is not None else catalogue_initial
             request = urlsplit(self.path)
+            if request.path == "/api/avdanyu/update/month":
+                if updates is None:
+                    self.respond(503, {"error": "月份更新服务未启用。"})
+                    return
+                try:
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 1024:
+                        raise ValueError("invalid body")
+                    body = json.loads(self.rfile.read(length))
+                    if not isinstance(body, dict):
+                        raise ValueError("invalid body")
+                    updates.start(body.get("month"))
+                    self.respond(202, updates.status())
+                except (CrawlError, UpdateError) as error:
+                    self.respond(400, {"error": str(error)})
+                except (ValueError, UnicodeDecodeError, json.JSONDecodeError):
+                    self.respond(400, {"error": "请求参数无效。"})
+                return
+            if request.path == "/api/avdanyu/update/community":
+                try:
+                    catalogue.community.start()
+                    self.respond(202, catalogue.community.status())
+                except PoolError as error:
+                    self.respond(409, {"error": str(error)})
+                return
             files_path = re.fullmatch(r"/api/avdanyu/works/(?:[0-9]+|w1_[0-9a-f]{64})/files", request.path)
             if request.path not in ("/api/avdanyu/works", "/api/avdanyu/local-report") and not files_path:
                 self.respond(404, {"error": "接口不存在。"})
@@ -808,8 +870,15 @@ def make_handler(catalogue):
             self.handle_request(tuple(codes))
 
         def handle_request(self, local_codes=None):
+            catalogue = updates.current() if updates is not None else catalogue_initial
             request = urlsplit(self.path)
             try:
+                if request.path == "/api/avdanyu/update/month" and updates is not None:
+                    self.respond(200, updates.status())
+                    return
+                if request.path == "/api/avdanyu/update/community":
+                    self.respond(200, catalogue.community.status())
+                    return
                 if request.path == "/api/avdanyu/local-report" and local_codes is not None:
                     self.respond(200, catalogue.local_report(local_codes))
                     return
@@ -872,6 +941,14 @@ def make_handler(catalogue):
                     else:
                         self.respond(200, {key: result[key] for key in ("state", "source", "kind", "provider") if key in result})
                     return
+                match = re.fullmatch(r"/api/avdanyu/works/([0-9]+|w1_[0-9a-f]{64})/community", request.path)
+                if match:
+                    work_id = match.group(1)
+                    if work_id.isdecimal():
+                        work_id = int(work_id)
+                    result = catalogue.community_links(work_id)
+                    self.respond(200, result) if result is not None else self.respond(404, {"error": "作品不存在。"})
+                    return
                 match = re.fullmatch(r"/api/avdanyu/works/([0-9]+|w1_[0-9a-f]{64})", request.path)
                 if match:
                     work_id = match.group(1)
@@ -893,6 +970,7 @@ def make_handler(catalogue):
             except ValueError:
                 self.respond(400, {"error": "请求参数无效。"})
 
+    catalogue_initial = catalogue
     return Handler
 
 
@@ -904,10 +982,11 @@ def main():
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO)
     try:
-        catalogue = Catalogue(args.data_dir)
-    except (CatalogueError, OSError, json.JSONDecodeError) as error:
+        updates = MonthUpdates(args.data_dir, Catalogue, code_key, primary_work_id)
+        catalogue = updates.current()
+    except (CatalogueError, UpdateError, OSError, json.JSONDecodeError) as error:
         parser.error(str(error))
-    ThreadingHTTPServer((args.host, args.port), make_handler(catalogue)).serve_forever()
+    ThreadingHTTPServer((args.host, args.port), make_handler(catalogue, updates)).serve_forever()
 
 
 if __name__ == "__main__":

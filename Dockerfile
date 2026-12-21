@@ -43,7 +43,7 @@ FROM python:3.13-slim AS runtime
 WORKDIR /app
 COPY --from=server-builder /out/miyabi /app/miyabi
 COPY LICENSE /app/LICENSE
-COPY avdanyu_catalogue/server.py avdanyu_catalogue/trailers.py avdanyu_catalogue/dmm_series.py /app/catalogue/
+COPY avdanyu_catalogue/server.py avdanyu_catalogue/trailers.py avdanyu_catalogue/dmm_series.py avdanyu_catalogue/community.py avdanyu_catalogue/month_crawler.py avdanyu_catalogue/month_updates.py avdanyu_catalogue/index_writer.py avdanyu_catalogue/dedupe_index.py avdanyu_catalogue/mgs_series.py avdanyu_catalogue/cast_rules.json /app/catalogue/
 COPY avdanyu_catalogue/container_entry.py /app/container_entry.py
 # Both services need CA certificates for HTTPS and tzdata for TZ.
 COPY --from=server-builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt

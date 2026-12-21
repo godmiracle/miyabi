@@ -11,12 +11,14 @@ export function ViewerHeader({
   stat,
   onHome,
   onSwitchSource,
+  onOpenUpdates,
   onOpenSearch
 }: {
   children?: ReactNode
   stat?: ReactNode
   onHome?: () => void
   onSwitchSource?: () => void
+  onOpenUpdates?: () => void
   onOpenSearch?: () => void
 }) {
   const { resolvedTheme, setTheme } = useTheme()
@@ -47,6 +49,7 @@ export function ViewerHeader({
       }}>
         <summary className="avd-button">工具箱 ▾</summary>
         <div className="avd-toolbox-menu">
+          {onOpenUpdates ? <button type="button" onClick={onOpenUpdates}>数据更新</button> : null}
           <Link to="/" search={{ library: true }}>媒体库</Link>
           <Link to="/movies">影片</Link>
           <Link to="/actors">演员</Link>

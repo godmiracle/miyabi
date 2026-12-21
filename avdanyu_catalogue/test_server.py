@@ -102,6 +102,24 @@ class CatalogueTest(unittest.TestCase):
         self.assertTrue(local["items"][0]["ltx"])
         self.assertEqual(self.catalogue.list_works(only_ltx=True, query="not found")["total"], 0)
 
+    def test_fresh_community_pool_replaces_old_community_mapping(self):
+        pool = self.catalogue.community
+        try:
+            pool.items = {}
+            pool.cached = None
+            official_only = self.catalogue.list_works(only_ltx=True)
+            self.assertEqual(official_only["total"], 1)
+            self.assertEqual(official_only["items"][0]["code"], "ABC-001")
+            pool.items = {"ABC-002": ["magnet:?xt=fixture"]}
+            pool.cached = None
+            combined = self.catalogue.list_works(only_ltx=True, only_local=True, local_codes=("ABC-002",))
+            self.assertEqual(combined["total"], 1)
+            self.assertEqual(combined["items"][0]["code"], "ABC-002")
+            self.assertTrue(combined["items"][0]["ltx"])
+        finally:
+            pool.items = None
+            pool.cached = None
+
     def test_missing_ltx_index_is_reported_without_breaking_the_catalogue(self):
         parent = Path(tempfile.mkdtemp(prefix="miyabi-no-ltx-test-"))
         for name in ("avdanyu.db", "avdanyu-index.db"):

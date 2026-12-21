@@ -95,15 +95,15 @@ def main(image):
     for path in (work_dir / "ABC-001.strm", trailer_dir / "trailer.mp4"):
         path.chmod(0o644)
 
-    # Check the published Compose example is a single service and keeps /data read-only.
+    # The published example needs a writable data mount for manual updates.
     compose_env = {**os.environ, "AVDANYU_DATA_DIR": str(data), "MIYABI_ACCESS_PASSWORD": "fixture-password", "MIYABI_IMAGE_TAG": "single"}
     config = subprocess.run(["docker", "compose", "-f", str(ROOT / "compose.ghcr.yml"), "config", "--format", "json"],
                             env=compose_env, check=True, text=True, capture_output=True, timeout=30)
     services = json.loads(config.stdout)["services"]
     if (list(services) != ["miyabi"] or not services["miyabi"].get("image", "").endswith(":single") or
-            not any(v.get("target") == "/data" and v.get("read_only") for v in services["miyabi"]["volumes"]) or
+            not any(v.get("target") == "/data" and not v.get("read_only", False) for v in services["miyabi"]["volumes"]) or
             not any(v.get("target") == "/app/data" for v in services["miyabi"]["volumes"])):
-        raise AssertionError("single-container Compose did not preserve the read-only data mount")
+        raise AssertionError("single-container Compose does not have a writable data mount")
 
     names = ["av-atlas-single-smoke", "av-atlas-single-restart", "av-atlas-single-missing-data"]
     try:
@@ -112,6 +112,16 @@ def main(image):
         page = wait_for(lambda: request_json(opener, base, "/api/avdanyu/works?include_local=0"), "catalogue")
         if page.get("total") != 2:
             raise AssertionError("single container failed to read the fixture databases")
+        for endpoint in ("/api/avdanyu/update/month", "/api/avdanyu/update/community"):
+            if "running" not in request_json(opener, base, endpoint):
+                raise AssertionError("update status is unavailable in read-only browsing mode")
+        try:
+            request_json(opener, base, "/api/avdanyu/update/month", {"month": "invalid"})
+        except urllib.error.HTTPError as error:
+            if error.code != 400:
+                raise
+        else:
+            raise AssertionError("invalid month was not rejected")
         docker("exec", names[0], "python", "/app/container_entry.py", "--healthcheck")
         uid_code = (
             "import os; from pathlib import Path\n"

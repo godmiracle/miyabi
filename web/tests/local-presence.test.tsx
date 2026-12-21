@@ -3,7 +3,7 @@ import type { PropsWithChildren } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { beforeEach, test, vi } from 'vitest'
 
-import { LocalDiscoverPage } from '@/features/discover/local-page'
+import { isNewCompletedMonth, LocalDiscoverPage } from '@/features/discover/local-page'
 
 const fixture = vi.hoisted(() => ({ state: 'ready', hasLocal: true, statusError: false, stale: false, scanning: false }))
 vi.mock('@/stores/theme', () => ({ useTheme: () => ({ resolvedTheme: 'light' }) }))
@@ -13,6 +13,7 @@ vi.mock('@/features/discover/viewer-header', () => ({
   ViewerHeader: ({ children }: PropsWithChildren) => <header>{children}</header>
 }))
 vi.mock('@tanstack/react-query', () => ({
+  useQueryClient: () => ({ invalidateQueries: vi.fn(), setQueryData: vi.fn() }),
   useMutation: () => ({ mutate: vi.fn(), isPending: false, isError: false }),
   useQuery: ({ queryKey }: { queryKey: unknown[] }) => {
     if (queryKey[1] === 'local-status') return {
@@ -32,6 +33,14 @@ vi.mock('@tanstack/react-query', () => ({
 }))
 
 beforeEach(() => { fixture.state = 'ready'; fixture.hasLocal = true; fixture.statusError = false; fixture.stale = false; fixture.scanning = false })
+
+test('two successful month jobs with equal counts refresh independently', () => {
+  const result = { running: false, added: 1, job_id: 'job-one' }
+  assert.equal(isNewCompletedMonth(result, ''), true)
+  assert.equal(isNewCompletedMonth(result, 'job-one'), false)
+  assert.equal(isNewCompletedMonth({ ...result, job_id: 'job-two' }, 'job-one'), true)
+  assert.equal(isNewCompletedMonth({ ...result, running: true }, ''), false)
+})
 
 test('ready viewer shows the local-only control and matched badge', () => {
   const html = renderToStaticMarkup(<LocalDiscoverPage search={{ onlyLocal: true }} onSwitchSource={() => {}} onSearchChange={() => {}} />)
